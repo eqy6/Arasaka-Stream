@@ -1,0 +1,97 @@
+package com.tvstream.app.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.tvstream.app.data.HomeData
+import com.tvstream.app.data.Prefs
+import com.tvstream.app.data.Repository
+import com.tvstream.app.player.PlayerActivity
+import com.tvstream.app.ui.Entry
+import com.tvstream.app.ui.Load
+import com.tvstream.app.ui.LocalNav
+import com.tvstream.app.ui.Screen
+import com.tvstream.app.ui.components.Chip
+import com.tvstream.app.ui.components.ErrorView
+import com.tvstream.app.ui.components.Loading
+import com.tvstream.app.ui.rememberLoad
+import com.tvstream.app.ui.theme.TvColors
+
+/** Onglet Animés : accueil du site des animés (sections, raccourcis VF / VOSTFR / Films, genres). */
+@Composable
+fun AnimeScreen(entry: Entry) {
+    val nav = LocalNav.current
+    val ctx = LocalContext.current
+    val (state, retry) = rememberLoad(entry, "anime|${Prefs.animeBaseUrl}|${Prefs.version}") { Repository.animeHome() }
+    when (state) {
+        Load.Loading -> Loading()
+        is Load.Error -> ErrorView(state.message, listOf(
+            "Réessayer" to retry,
+            "Paramètres" to { nav.push(Screen.Settings) },
+            "Ouvrir en mode web" to { PlayerActivity.start(ctx, Prefs.animeBaseUrl, null, PlayerActivity.MODE_WEB) },
+        ))
+        is Load.Ok -> AnimeContent(entry, state.data)
+    }
+}
+
+@Composable
+private fun AnimeContent(entry: Entry, home: HomeData) {
+    val nav = LocalNav.current
+    val base = Prefs.animeBaseUrl
+    val shortcuts = listOf(
+        "Animés VOSTFR" to base + "animes-vostfr/",
+        "Animés VF" to base + "animes-vf/",
+        "Films animés" to base + "films-vf-vostfr/",
+        "Top animés" to base + "exclue/",
+    )
+    val tv = com.tvstream.app.ui.LocalIsTv.current
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    com.tvstream.app.ui.components.TopGlow()
+    LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(),
+        contentPadding = PaddingValues(bottom = 48.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)) {
+        if (!tv) item(key = "head") {
+            // téléphone : en-tête centré + raccourcis qui passent à la ligne, centrés
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                com.tvstream.app.ui.components.PageHeader("Animés", "🐉", "VF, VOSTFR et films d'animation")
+                com.tvstream.app.ui.components.ButtonFlow(Modifier.padding(bottom = 18.dp), center = true) {
+                    shortcuts.forEach { (label, url) ->
+                        Chip(label, { nav.push(Screen.Browse(label, url)) }, padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp))
+                    }
+                    if (home.genres.isNotEmpty())
+                        Chip("🎭 Genres", { nav.push(Screen.Genres(home.genres)) }, padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp))
+                }
+            }
+        } else item(key = "head") {
+            Column(Modifier.padding(start = com.tvstream.app.ui.LocalDims.current.pad, top = 28.dp)) {
+                Text("Animés", style = MaterialTheme.typography.headlineLarge, color = TvColors.Text)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 24.dp, horizontal = 4.dp)) {
+                    itemsIndexed(shortcuts) { i, (label, url) ->
+                        val key = "a|sc|$i"
+                        Chip(label, { nav.push(Screen.Browse(label, url)) }, onFocused = { entry.focusKey = key },
+                            requestInitialFocus = entry.focusKey == key || (entry.focusKey == null && i == 0))
+                    }
+                    if (home.genres.isNotEmpty()) item {
+                        Chip("Genres animés", { nav.push(Screen.Genres(home.genres)) }, onFocused = { entry.focusKey = "a|genres" },
+                            requestInitialFocus = entry.focusKey == "a|genres")
+                    }
+                }
+            }
+        }
+        itemsIndexed(home.sections, key = { i, s -> "asec$i|${s.title}" }) { si, section ->
+            SectionRow(entry, si, section, keyPrefix = "a")
+        }
+    }
+}
+}

@@ -1,0 +1,119 @@
+package com.tvstream.app.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import com.tvstream.app.data.Prefs
+import com.tvstream.app.ui.screens.BrowseScreen
+import com.tvstream.app.ui.screens.DetailScreen
+import com.tvstream.app.ui.screens.GenresScreen
+import com.tvstream.app.ui.screens.HomeScreen
+import com.tvstream.app.ui.screens.SearchScreen
+import com.tvstream.app.ui.screens.SettingsScreen
+import com.tvstream.app.ui.screens.ProfilesScreen
+import com.tvstream.app.ui.screens.EditProfileScreen
+import com.tvstream.app.ui.theme.TvColors
+import com.tvstream.app.ui.theme.TvTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { TvTheme { AppRoot() } }
+    }
+}
+
+@Composable
+private fun AppRoot() {
+    val nav = remember {
+        Navigator(listOf(Screen.Profiles))
+    }
+    val holder = rememberSaveableStateHolder()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // À chaque lancement (mode automatique) : l'adresse du site est-elle toujours la bonne ?
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (!Prefs.autoDomain) return@LaunchedEffect
+        when (val r = com.tvstream.app.data.DomainResolver.checkAndUpdate()) {
+            is com.tvstream.app.data.DomainResolver.Result.Changed ->
+                android.widget.Toast.makeText(ctx, "Nouvelle adresse du site détectée : ${r.new}", android.widget.Toast.LENGTH_LONG).show()
+            is com.tvstream.app.data.DomainResolver.Result.Failed ->
+                android.util.Log.w("TVStream", "détection d'adresse impossible : ${r.message}")
+            else -> {}
+        }
+    }
+    BackHandler(enabled = nav.stack.size > 1) {
+        val gone = nav.current
+        if (nav.pop()) holder.removeState(gone.id.toString())
+    }
+
+    val isTv = remember { isTvDevice(ctx) }
+    val tvTab = if (isTv) com.tvstream.app.ui.components.tvTabOf(nav) else -1
+    CompositionLocalProvider(LocalNav provides nav, LocalIsTv provides isTv, LocalDims provides if (isTv) TvDims else PhoneDims,
+        LocalTopInset provides if (tvTab >= 0) com.tvstream.app.ui.components.TV_TOPBAR_H else 0.dp) {
+        Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
+            val entry = nav.current
+            // TV, onglets autres que l'accueil : halo rouge en haut (comme la PS4) et place pour la barre
+            val padTop = tvTab > 0
+            if (padTop) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                0f to TvColors.Accent.copy(alpha = 0.13f), 0.45f to TvColors.Accent.copy(alpha = 0.02f), 1f to androidx.compose.ui.graphics.Color.Transparent)))
+            key(entry.id) {
+              Box(if (padTop) Modifier.fillMaxSize().padding(top = com.tvstream.app.ui.components.TV_TOPBAR_H) else Modifier.fillMaxSize()) {
+                holder.SaveableStateProvider(entry.id.toString()) {
+                    when (val s = entry.screen) {
+                        Screen.Home -> HomeScreen(entry)
+                        is Screen.Browse -> BrowseScreen(entry, s)
+                        is Screen.Genres -> GenresScreen(entry, s)
+                        Screen.Search -> SearchScreen(entry)
+                        is Screen.Detail -> DetailScreen(entry, s)
+                        Screen.Settings -> SettingsScreen()
+                        Screen.Profiles -> ProfilesScreen(entry)
+                        Screen.Animes -> com.tvstream.app.ui.screens.AnimeScreen(entry)
+                        Screen.WatchList -> com.tvstream.app.ui.screens.WatchListScreen(entry)
+                        is Screen.EditProfile -> EditProfileScreen(s)
+                    }
+                }
+              }
+            }
+            // TV : barre d'onglets en haut (style PS4) sur les écrans principaux
+            if (tvTab >= 0) com.tvstream.app.ui.components.TvTopBar(nav, tvTab, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
+            // Téléphone : barre de navigation « liquid glass » en bas, sur les écrans principaux
+            if (!isTv) {
+                val tabScreens = listOf(Screen.Home, Screen.Search, Screen.Animes, Screen.WatchList, Screen.Settings)
+                val sel = tabScreens.indexOf(nav.current.screen)
+                if (sel >= 0) {
+                    com.tvstream.app.ui.components.GlassNavBar(
+                        tabs = listOf(
+                            com.tvstream.app.ui.components.NavTab("Accueil", "🏠"),
+                            com.tvstream.app.ui.components.NavTab("Recherche", "🔍"),
+                            com.tvstream.app.ui.components.NavTab("Animés", "🐉"),
+                            com.tvstream.app.ui.components.NavTab("Ma liste", "★"),
+                            com.tvstream.app.ui.components.NavTab("Réglages", "⚙"),
+                        ),
+                        selected = sel,
+                        onSelect = { i ->
+                            if (i != sel) {
+                                nav.resetTo(Screen.Home)
+                                if (i > 0) nav.push(tabScreens[i])
+                            }
+                        },
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+}

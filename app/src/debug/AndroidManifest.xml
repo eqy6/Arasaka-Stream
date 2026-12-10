@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Build debug uniquement : lecteur lançable par adb pour les tests automatiques des lecteurs. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <activity android:name=".player.PlayerActivity" android:exported="true" tools:replace="android:exported" />
+    </application>
+</manifest>

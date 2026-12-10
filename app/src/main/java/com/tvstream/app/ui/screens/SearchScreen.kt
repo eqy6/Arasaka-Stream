@@ -1,0 +1,126 @@
+package com.tvstream.app.ui.screens
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.tvstream.app.data.MediaItem
+import com.tvstream.app.data.Repository
+import com.tvstream.app.ui.Entry
+import com.tvstream.app.ui.components.tvTextField
+import com.tvstream.app.ui.theme.TvColors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+@Composable
+fun SearchScreen(entry: Entry) {
+    var query by rememberSaveable { mutableStateOf((entry.cache["q"] as? String).orEmpty()) }
+    @Suppress("UNCHECKED_CAST")
+    var results by remember { mutableStateOf((entry.cache["r"] as? List<MediaItem>).orEmpty()) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val fieldFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+
+    val tv = com.tvstream.app.ui.LocalIsTv.current
+    LaunchedEffect(Unit) {
+        // TV : focus direct sur le champ (télécommande). Téléphone : rien, le clavier s'ouvre quand on touche le champ.
+        if (tv && entry.focusKey == null) runCatching { fieldFocus.requestFocus() }
+    }
+
+    // résultats "instantanés" : recherche après 700 ms sans frappe
+    LaunchedEffect(query) {
+        if (query == entry.cache["q"]) return@LaunchedEffect
+        if (query.trim().length < 2) { results = emptyList(); status = null; return@LaunchedEffect }
+        delay(700)
+        status = "Recherche…"
+        try {
+            val r = Repository.search(query).items
+            results = r; entry.cache["q"] = query; entry.cache["r"] = r
+            status = if (r.isEmpty()) "Aucun résultat pour « $query »" else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            status = e.message ?: "Erreur de recherche"
+        }
+    }
+
+    MediaGrid(
+        entry = entry,
+        title = "Recherche",
+        items = results,
+        gridState = rememberLazyGridState(),
+        focusFirst = false,
+        subtitle = if (results.isNotEmpty()) "${results.size} résultats" else "Films, séries et animés",
+        header = {
+            Column(Modifier.fillMaxWidth().padding(top = if (tv) 16.dp else 4.dp, bottom = 8.dp),
+                horizontalAlignment = if (tv) Alignment.Start else Alignment.CenterHorizontally) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text(if (tv) "OK pour écrire : titre d'un film, d'une série…" else "Film, série, animé…", maxLines = 1) },
+                    leadingIcon = if (tv) null else ({ Text("🔍") }),
+                    trailingIcon = if (tv || query.isEmpty()) null else ({
+                        Text("✕", color = TvColors.TextDim, modifier = Modifier.clickable { query = ""; results = emptyList(); status = null }.padding(12.dp))
+                    }),
+                    shape = if (tv) OutlinedTextFieldDefaults.shape else RoundedCornerShape(28.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        keyboard?.hide()
+                        focus.moveFocus(FocusDirection.Down)
+                    }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = TvColors.Focus,
+                        unfocusedBorderColor = if (tv) TvColors.SurfaceHi else Color(0x33FFFFFF),
+                        cursorColor = TvColors.Accent,
+                        focusedContainerColor = if (tv) Color.Transparent else Color(0x1AFFFFFF),
+                        unfocusedContainerColor = if (tv) Color.Transparent else Color(0x14FFFFFF),
+                    ),
+                    textStyle = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.fillMaxWidth(if (tv) 0.7f else 1f).focusRequester(fieldFocus).tvTextField(focus, keyboard),
+                )
+                status?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, color = TvColors.TextDim, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (!tv && status == null && results.isEmpty()) {
+                    // téléphone, rien de tapé : petite aide centrée
+                    Spacer(Modifier.height(48.dp))
+                    Text("🎬  📺  🐉", style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Tape au moins 2 lettres : les résultats\ndes deux sites s'affichent tout seuls.",
+                        color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                }
+            }
+        },
+    )
+}

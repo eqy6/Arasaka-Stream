@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Emblème Arasaka : cercle + arbre à trois branches (rouge). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- anneau -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFE50914" android:strokeWidth="5"
+        android:pathData="M54,22a32,32 0,1 1,0 64a32,32 0,1 1,0 -64z" />
+    <!-- tronc -->
+    <path android:fillColor="#FFE50914" android:pathData="M51,52h6v26h-6z" />
+    <!-- branches -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFE50914" android:strokeWidth="5"
+        android:strokeLineCap="round" android:pathData="M54,62 L40,50 M54,62 L68,50" />
+    <!-- trois fruits -->
+    <path android:fillColor="#FFE50914" android:pathData="M37,44m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path android:fillColor="#FFE50914" android:pathData="M71,44m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path android:fillColor="#FFE50914" android:pathData="M54,38m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+</vector>

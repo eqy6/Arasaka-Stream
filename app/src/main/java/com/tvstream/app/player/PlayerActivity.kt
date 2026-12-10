@@ -1,0 +1,615 @@
+package com.tvstream.app.player
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.tvstream.app.adblock.AdBlocker
+import com.tvstream.app.data.Http
+import com.tvstream.app.data.ClickTarget
+import com.tvstream.app.data.Prefs
+import com.tvstream.app.data.Profiles
+import com.tvstream.app.data.WatchMeta
+import org.json.JSONObject
+
+/**
+ * Lecteur plein écran WebView.
+ *  - MODE_VIDEO : charge directement l'URL du lecteur (iframe) ; OK = lecture/pause, ◀▶ = ±10 s.
+ *  - MODE_WEB   : navigation libre sur le site avec curseur D-Pad.
+ * Bloqueur : interception réseau, popups interdites, redirections externes bloquées, JS/CSS injectés.
+ */
+class PlayerActivity : Activity() {
+
+    companion object {
+        private const val EXTRA_URL = "url"
+        private const val EXTRA_REFERER = "referer"
+        private const val EXTRA_MODE = "mode"
+        private const val EXTRA_TITLE = "title"
+        const val MODE_VIDEO = 0
+        const val MODE_WEB = 1
+        const val MODE_PAGE = 2     // pilote la vraie page : clic épisode + lecteur…
+        const val MODE_THEATER = 3  // …puis l'iframe du lecteur passe en plein écran DANS la page (même contexte que le web)
+        const val MODE_FRAME = 4    // lien direct (animés) : iframe plein écran dans une page à l'adresse de la fiche
+        private const val EXTRA_EP = "ep"
+        private const val EXTRA_PL = "pl"
+        private const val EXTRA_META = "meta"
+        private const val EXTRA_SEEK = "seek"
+        private const val EXTRA_PL_FIRST = "plFirst"
+
+        /** Lecture suivie (profil) : reprise, progression, déjà vu. */
+        fun startWatch(ctx: Context, meta: WatchMeta, seek: Double = 0.0) {
+            val direct = meta.playerUrl?.takeIf { meta.playerClick == null }
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).apply {
+                if (direct != null) {
+                    putExtra(EXTRA_URL, direct); putExtra(EXTRA_REFERER, meta.pageUrl); putExtra(EXTRA_MODE, MODE_FRAME)
+                } else {
+                    putExtra(EXTRA_URL, meta.episodePage ?: meta.pageUrl); putExtra(EXTRA_REFERER, Prefs.baseUrl)
+                    putExtra(EXTRA_MODE, MODE_PAGE)
+                    putExtra(EXTRA_EP, if (meta.episodePage != null) null else meta.episodeClick?.toJson())
+                    putExtra(EXTRA_PL, meta.playerClick?.toJson())
+                }
+                putExtra(EXTRA_TITLE, meta.title)
+                putExtra(EXTRA_META, Profiles.metaToJson(meta).toString())
+                putExtra(EXTRA_SEEK, seek)
+                putExtra(EXTRA_PL_FIRST, meta.playerIndex == 0 && meta.episodeClick != null)
+            })
+        }
+
+        private fun ClickTarget.toJson() = JSONObject().put("sel", selector).put("tag", tag).put("text", text).put("ord", ordinal).toString()
+
+        fun startPage(ctx: Context, pageUrl: String, episode: ClickTarget?, player: ClickTarget?, title: String? = null) {
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).apply {
+                putExtra(EXTRA_URL, pageUrl); putExtra(EXTRA_REFERER, Prefs.baseUrl)
+                putExtra(EXTRA_MODE, MODE_PAGE); putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_EP, episode?.toJson()); putExtra(EXTRA_PL, player?.toJson())
+            })
+        }
+
+        fun start(ctx: Context, url: String, referer: String?, mode: Int, title: String? = null) {
+            ctx.startActivity(Intent(ctx, PlayerActivity::class.java).apply {
+                putExtra(EXTRA_URL, url); putExtra(EXTRA_REFERER, referer)
+                putExtra(EXTRA_MODE, mode); putExtra(EXTRA_TITLE, title)
+            })
+        }
+    }
+
+    private lateinit var root: FrameLayout
+    private lateinit var web: WebView
+    private lateinit var cursor: CursorView
+    private lateinit var hint: TextView
+    private lateinit var overlay: TextView
+    private var driverStarted = false
+    private var meta: WatchMeta? = null
+    private var seekTo = 0.0
+    private var seekDone = false
+    @Volatile private var lastPos = 0.0
+    @Volatile private var lastDur = 0.0
+    private var lastSaved = 0L
+    private var pageUrl = ""
+    private var customView: View? = null
+    private var customCallback: WebChromeClient.CustomViewCallback? = null
+
+    private var mode = MODE_VIDEO
+    private val isTv = com.tvstream.app.BuildConfig.IS_TV
+    private var startUrl = ""
+    private val allowedHosts = HashSet<String>()
+    private var loadStartedAt = 0L
+    private var firstLoadDone = false
+    @Volatile private var mainHost: String? = null
+    /** Hôtes des lecteurs chargés dans cette session (ex. vidara.to → vabiou.com), copie thread-safe. */
+    @Volatile private var trustedHosts: List<String> = emptyList()
+    @Volatile private var videoDetected = false
+    private val ui = Handler(Looper.getMainLooper())
+    private val playing get() = mode == MODE_VIDEO || mode == MODE_THEATER
+    private val hideCursor = Runnable { if (playing && videoDetected) cursor.shown = false }
+    private val hideHint = Runnable { hint.visibility = View.GONE }
+
+    private val injectJs by lazy { assets.open("inject.js").bufferedReader().use { it.readText() } }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        startUrl = intent.getStringExtra(EXTRA_URL) ?: return finish()
+        mode = intent.getIntExtra(EXTRA_MODE, MODE_VIDEO)
+        pageUrl = startUrl
+        val referer = intent.getStringExtra(EXTRA_REFERER)
+        meta = intent.getStringExtra(EXTRA_META)?.let { runCatching { Profiles.metaFromJson(JSONObject(it)) }.getOrNull() }
+        seekTo = intent.getDoubleExtra(EXTRA_SEEK, 0.0)
+
+        listOf(startUrl, referer, Prefs.baseUrl).forEach { u -> Uri.parse(u ?: "").host?.let { allowedHosts += it } }
+
+        root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()) }
+        web = WebView(this)
+        cursor = CursorView(this)
+        hint = TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt()); textSize = 16f
+            setBackgroundColor(0xCC000000.toInt()); setPadding(32, 18, 32, 18)
+            text = when {
+                !isTv -> "Touche la vidéo pour lire / mettre en pause · Retour pour quitter"
+                mode != MODE_WEB -> "OK : lecture/pause · ◀ ▶ : ±10 s · ▲ ▼ : curseur · Retour : quitter"
+                else -> "Flèches : curseur · OK : clic · Retour : page précédente"
+            }
+        }
+        root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay = TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt()); textSize = 22f; gravity = android.view.Gravity.CENTER
+            setBackgroundColor(0xFF000000.toInt()); text = "Chargement du lecteur…"
+            visibility = if (mode == MODE_PAGE) View.VISIBLE else View.GONE
+        }
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(cursor, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 48 })
+        setContentView(root)
+        ui.postDelayed(hideHint, 6000)
+
+        cursor.shown = mode == MODE_WEB && isTv     // téléphone : on touche directement, pas de curseur
+
+        with(web.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            setSupportMultipleWindows(true)          // → onCreateWindow appelé… et refusé
+            javaScriptCanOpenWindowsAutomatically = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            builtInZoomControls = false
+            displayZoomControls = false
+            // se présenter comme Chrome Android (sans « ; wv » ni « Version/4.0 ») : certains hébergeurs refusent les WebView
+            userAgentString = if (Prefs.desktopUa) Http.DESKTOP_UA else Http.chromeUa(userAgentString)
+        }
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        // ne pas envoyer « X-Requested-With: com.tvstream.app » (trahit une app → « fichier supprimé »)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(web.settings, emptySet())
+        }
+        web.isFocusable = true
+        web.addJavascriptInterface(Bridge(), "TvBridge")
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(web, injectJs, setOf("*"))
+        }
+
+        web.webViewClient = Client()
+        web.webChromeClient = Chrome()
+
+        loadStartedAt = SystemClock.elapsedRealtime()
+        if (mode == MODE_FRAME && referer != null) {
+            // le lecteur est dans une iframe, avec la fiche comme page parente (Referer + contexte identiques au site)
+            Uri.parse(startUrl).host?.let { h -> trustedHosts = trustedHosts + h; allowedHosts += h }
+            mode = MODE_THEATER
+            overlay.visibility = View.VISIBLE
+            val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>
+                </head><body><iframe data-tvtheater="1" src="${startUrl.replace("\"", "%22")}" allowfullscreen allow="autoplay; fullscreen; encrypted-media"></iframe></body></html>"""
+            web.loadDataWithBaseURL(referer, html, "text/html", "utf-8", null)
+            ui.postDelayed({ if (!videoDetected) overlay.visibility = View.GONE }, 4000)
+            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) fallbackToWeb() }, 35_000)
+        } else {
+            val headers = HashMap<String, String>()
+            if (referer != null) headers["Referer"] = referer
+            web.loadUrl(startUrl, headers)
+        }
+    }
+
+    // ------------------------------------------------------------ JS bridge
+    inner class Bridge {
+        @JavascriptInterface
+        fun onPlayerUrl(url: String) { ui.post { onPlayerResolved(url) } }
+
+        @JavascriptInterface
+        fun onVideo(present: Boolean) {
+            if (!present) return
+            // pendant le pilotage, c'est le lecteur par défaut de la page : ignoré
+            if (mode == MODE_PAGE) return
+            android.util.Log.i("TVStream", "VIDEO_OK mode=$mode")
+            videoDetected = true
+            ui.post {
+                if (playing) cursor.shown = false
+                overlay.visibility = View.GONE
+                if (seekTo > 5 && !seekDone) {
+                    seekDone = true
+                    ui.postDelayed({ js("seekTo", seekTo.toInt()) }, 1200)
+                    ui.postDelayed({ if (lastPos < seekTo - 20) js("seekTo", seekTo.toInt()) }, 4000)
+                    toast("Reprise à ${fmt(seekTo)}")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun onProgress(pos: Double, dur: Double) {
+            if (dur <= 0 || dur.isNaN() || dur.isInfinite()) return
+            if (mode == MODE_PAGE) return
+            lastPos = pos; lastDur = dur
+            ui.post { maybeSave(false) }
+        }
+
+        /** Appui natif aux coordonnées CSS d'un élément de la page (isTrusted = true côté site). */
+        @JavascriptInterface
+        fun tapCss(x: Double, y: Double, cssWidth: Double) {
+            ui.post {
+                val k = if (cssWidth > 0) web.width / cssWidth else 1.0
+                android.util.Log.i("TVStream", "tap natif css=($x,$y) → (${x * k},${y * k})")
+                tap((x * k).toFloat(), (y * k).toFloat())
+            }
+        }
+
+        @JavascriptInterface
+        fun onVideoHost(host: String, duration: Double) { if (mode != MODE_PAGE) android.util.Log.i("TVStream", "VIDEO_HOST $host dur=$duration") }
+
+        @JavascriptInterface
+        fun onDead() {
+            if (mode == MODE_PAGE) return
+            android.util.Log.i("TVStream", "PLAYER_DEAD mode=$mode")
+            if (videoDetected || deadLink) return
+            deadLink = true
+            // confirmation : toujours aucune vidéo 4 s plus tard → vraiment mort
+            ui.postDelayed({
+                if (videoDetected) { deadLink = false; return@postDelayed }
+                toast("Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur")
+                ui.postDelayed({ if (!videoDetected) finish() }, 3500)
+            }, 4000)
+        }
+    }
+
+    // ------------------------------------------------------------ WebViewClient (adblock)
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!request.isForMainFrame) return false
+            val url = request.url
+            val scheme = url.scheme ?: ""
+            if (scheme != "http" && scheme != "https") return true      // intent://, market:// …
+            val host = url.host ?: return true
+            if (AdBlocker.isBlocked(url.toString())) { toast("Pub bloquée : $host"); return true }
+            if (allowedHosts.any { AdBlocker.sameSite(it, host) }) return false
+            android.util.Log.i("TVStream", "navigation externe $url geste=${request.hasGesture()} firstLoadDone=$firstLoadDone")
+            if (!Prefs.adblock) return false
+            // redirection automatique de l'hébergeur (avant la fin de son 1er chargement) : tolérée.
+            // Jamais pendant le pilotage de la page du site (ses scripts redirigent vers des pubs).
+            val early = mode == MODE_VIDEO && !firstLoadDone && SystemClock.elapsedRealtime() - loadStartedAt < 8000
+            if (early && !request.hasGesture()) { allowedHosts += host; return false }
+            android.util.Log.i("TVStream", "redirection bloquée vers $url (geste=${request.hasGesture()})")
+            toast("Redirection bloquée : $host")
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            android.util.Log.i("TVStream", "page mode=$mode url=$url")
+            mainHost = Uri.parse(url).host
+            if (mode == MODE_VIDEO) mainHost?.let { h -> if (h !in trustedHosts) trustedHosts = trustedHosts + h }
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(injectJs, null)
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            // filet de sécurité (anciennes WebView sans DOCUMENT_START_SCRIPT)
+            view.evaluateJavascript(injectJs, null)
+            firstLoadDone = true
+            if (mode == MODE_PAGE && !driverStarted) {
+                driverStarted = true
+                view.evaluateJavascript(driverJs(), null)
+                ui.postDelayed({ if (mode == MODE_PAGE) onPlayerResolved("") }, 25000)
+            } else if (mode == MODE_VIDEO && overlay.visibility == View.VISIBLE) {
+                ui.postDelayed({ overlay.visibility = View.GONE }, 600)
+            }
+            if (mode == MODE_VIDEO) {
+                view.evaluateJavascript("(document.title+' '+(document.body?document.body.innerText.slice(0,300):''))") { t ->
+                    if (Regex("(?i)404|not found|file (was )?(deleted|removed)|introuvable|n'existe plus|no longer available|video unavailable").containsMatchIn(t ?: "")) {
+                        toast("Lecteur indisponible (vidéo supprimée) : Retour et essaie un autre lecteur")
+                    }
+                }
+            }
+        }
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val u = request.url.toString()
+            if (AdBlocker.isBlocked(u, request.isForMainFrame)) return AdBlocker.emptyResponse()
+            if (mode != MODE_VIDEO && !request.isForMainFrame) {
+                // mode web / pilotage : iframes de lecteurs autorisées (et mémorisées), le reste tiers = pub
+                val host = request.url.host
+                if (request.requestHeaders["Accept"].orEmpty().contains("text/html")) {
+                    if (host != null && host !in trustedHosts) trustedHosts = trustedHosts + host
+                } else if (AdBlocker.isStrictBlocked(u, Prefs.baseHost, trustedHosts)) {
+                    android.util.Log.i("TVStream", "strict(web): $u"); return AdBlocker.emptyResponse()
+                }
+            }
+            if (mode == MODE_VIDEO && !request.isForMainFrame &&
+                (AdBlocker.isThirdPartyScript(u, mainHost, trustedHosts) || AdBlocker.isStrictBlocked(u, mainHost, trustedHosts))
+            ) { android.util.Log.i("TVStream", "strict: $u"); return AdBlocker.emptyResponse() }
+            return AdBlocker.cleanSiteDocument(request)
+        }
+    }
+
+    // ------------------------------------------------------------ WebChromeClient (popups, plein écran)
+    private inner class Chrome : WebChromeClient() {
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            toast("Pop-up bloquée")
+            return false
+        }
+
+        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean { result.cancel(); return true }
+        override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean { result.cancel(); return true }
+        override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            customView?.let { onHideCustomView() }
+            customView = view; customCallback = callback
+            root.addView(view, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            web.visibility = View.INVISIBLE
+        }
+
+        override fun onHideCustomView() {
+            customView?.let { root.removeView(it) }
+            customView = null
+            customCallback?.onCustomViewHidden(); customCallback = null
+            web.visibility = View.VISIBLE
+        }
+    }
+
+    // ------------------------------------------------------------ pilotage de la page (lecteurs chiffrés)
+    private fun driverJs(): String {
+        val ep = intent.getStringExtra(EXTRA_EP) ?: "null"
+        val pl = intent.getStringExtra(EXTRA_PL) ?: "null"
+        val plFirst = intent.getBooleanExtra(EXTRA_PL_FIRST, false)
+        return """
+        (function(ep, pl, plFirst){
+          function norm(t){ return (t||'').replace(/\s+/g,' ').trim(); }
+          function find(c){
+            if(!c) return null;
+            // le sélecteur fait foi : le site renomme les boutons après chargement ("Lecteur HD" → "uqload")
+            var e=null; try{ if(c.sel) e=document.querySelector(c.sel); }catch(x){}
+            if(e && e.tagName.toLowerCase()!==String(c.tag).toLowerCase()) e=null;
+            if(!e){ var all=[].filter.call(document.getElementsByTagName(c.tag), function(n){ return norm(n.textContent)===c.text; });
+                    e=all[c.ord]||all[0]||null; }
+            return e;
+          }
+          // VRAI appui écran (natif) : le site refuse les clics simulés en JS (lien « expiré »)
+          function click(e){ if(!e) return; try{ e.scrollIntoView({block:'center'}); }catch(x){}
+            setTimeout(function(){
+              var r=e.getBoundingClientRect();
+              if(r.width>0 && r.height>0) TvBridge.tapCss(r.left+r.width/2, r.top+r.height/2, window.innerWidth);
+              else e.click();
+            }, 350); }
+          function frameSrc(){ var best=null, ba=-1;
+            [].forEach.call(document.querySelectorAll('iframe'), function(f){
+              var s=f.getAttribute('src')||''; if(!/^(https?:)?\/\//.test(s)) return;
+              var hint=(f.id+' '+f.name+' '+f.className+' '+(f.parentElement?f.parentElement.className:'')).toLowerCase();
+              var player=f.hasAttribute('allowfullscreen') || /player|video|embed|host|frame/.test(hint);
+              if(!player) return;
+              var r=f.getBoundingClientRect(), a=r.width*r.height + (/player/.test(hint)?1e7:0); if(a>ba){ ba=a; best=f.src; } });
+            return best; }
+          // 1) laisser la page charger son lecteur par défaut (sinon on le prend pour celui choisi)
+          setTimeout(function(){
+            var beforeEp=frameSrc();
+            if(ep) click(find(ep));
+            setTimeout(function(){
+              var before=frameSrc();
+              // l'épisode a déjà chargé le Lecteur 1 : ne pas recliquer (ça peut invalider le lien)
+              var skip = ep && plFirst && before && before!==beforeEp;
+              if(pl && !skip) click(find(pl));
+              if(skip){ before = null; }
+              // 2) attendre un changement APRÈS notre clic, puis que l'URL soit stable 1,2 s
+              var n=0, last=null, stable=0, changed=false;
+              var iv=setInterval(function(){
+                var s=frameSrc(); n++;
+                if(s && s!==before) changed=true;
+                if(s===last) stable++; else { stable=0; last=s; }
+                var ok = s && stable>=4 && (changed || !pl || n>20);
+                if(ok){ clearInterval(iv); TvBridge.onPlayerUrl(s); }
+                else if(n>70){ clearInterval(iv); TvBridge.onPlayerUrl(s||''); }
+              }, 300);
+            }, ep ? 1500 : 300);
+          }, 1500);
+        })($ep, $pl, $plFirst);
+        """.trimIndent()
+    }
+
+    private fun theaterJs(src: String) = """
+        (function(src){
+          var fs=[].slice.call(document.querySelectorAll('iframe')), f=null;
+          for(var i=0;i<fs.length;i++){ if(fs[i].src===src){ f=fs[i]; break; } }
+          if(!f) return 'introuvable';
+          f.setAttribute('data-tvtheater','1'); f.setAttribute('allowfullscreen','');
+          // arrêter les autres lecteurs (le lecteur par défaut continuait à jouer en fond)
+          fs.forEach(function(o){ if(o!==f && o.parentNode){ try{ o.src='about:blank'; }catch(e){} o.parentNode.removeChild(o); } });
+          var st=document.createElement('style');
+          st.textContent='html,body{overflow:hidden!important;background:#000!important;margin:0!important}'+
+            'body *{visibility:hidden!important}'+
+            'iframe[data-tvtheater]{visibility:visible!important;position:fixed!important;left:0!important;top:0!important;'+
+            'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;'+
+            'z-index:2147483647!important;border:0!important;margin:0!important;padding:0!important;background:#000!important;transform:none!important}';
+          (document.head||document.documentElement).appendChild(st);
+          for(var p=f.parentElement;p&&p!==document.documentElement;p=p.parentElement){
+            ['transform','filter','contain','perspective'].forEach(function(k){ p.style.setProperty(k,'none','important'); });
+          }
+          window.scrollTo(0,0);
+          return 'ok';
+        })(${JSONObject.quote(src)})
+    """.trimIndent()
+
+    private fun fmt(sec: Double): String {
+        val s = sec.toInt(); val h = s / 3600; val m = (s % 3600) / 60; val r = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, r) else "%d:%02d".format(m, r)
+    }
+
+    private fun maybeSave(force: Boolean) {
+        val m = meta ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastSaved < 10_000) return
+        if (lastDur <= 0) return
+        lastSaved = now
+        Profiles.saveProgress(m, lastPos, lastDur)
+    }
+
+    private fun onPlayerResolved(url: String) {
+        if (mode != MODE_PAGE) return
+        if (url.isEmpty()) {
+            mode = MODE_WEB
+            overlay.visibility = View.GONE
+            cursor.shown = isTv
+            toast(if (isTv) "Lecteur non trouvé automatiquement : utilise le curseur" else "Lecteur non trouvé automatiquement : touche-le sur la page")
+            return
+        }
+        android.util.Log.i("TVStream", "lecteur résolu : $url")
+        // L'iframe reste dans la page du site (Referer, cookies, contexte iframe identiques au web)
+        mode = MODE_THEATER
+        cursor.shown = false
+        web.evaluateJavascript(theaterJs(url)) { r ->
+            android.util.Log.i("TVStream", "théâtre : $r")
+            // les frames déjà chargées pendant le pilotage se re-signalent (vidéo / lien mort)
+            js("report")
+            ui.postDelayed({ if (!videoDetected) overlay.visibility = View.GONE }, 2500)
+            // repli : toujours pas de vidéo au bout de 35 s (et lien pas mort) → page en mode web
+            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) fallbackToWeb() }, 35_000)
+        }
+    }
+
+    private var deadLink = false
+
+    /** Le plein écran n'a pas pris : on rend la page du site telle quelle, avec le curseur. */
+    private fun fallbackToWeb() {
+        android.util.Log.i("TVStream", "FALLBACK_WEB")
+        mode = MODE_WEB
+        overlay.visibility = View.GONE
+        web.evaluateJavascript("""
+            (function(){
+              document.querySelectorAll('style').forEach(function(st){ if(st.textContent.indexOf('data-tvtheater')>=0) st.remove(); });
+              var f=document.querySelector('iframe[data-tvtheater]');
+              if(f){ f.removeAttribute('data-tvtheater'); f.scrollIntoView({block:'center'}); }
+            })()
+        """.trimIndent(), null)
+        if (isTv) { cursor.shown = true; cursor.center() }
+        toast(if (isTv) "Ce lecteur ne démarre pas en plein écran : mode web activé (curseur)" else "Ce lecteur ne démarre pas en plein écran : page web affichée")
+    }
+
+    // ------------------------------------------------------------ télécommande
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (event.action == KeyEvent.ACTION_UP) {
+            return when (code) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_BACK -> true
+                else -> super.dispatchKeyEvent(event)
+            }
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        if (mode == MODE_PAGE) { if (code == KeyEvent.KEYCODE_BACK) finish(); return true }
+
+        val step = (14f + event.repeatCount * 6f).coerceAtMost(70f) * resources.displayMetrics.density / 2f
+        when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { js("toggle"); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { js("play"); return true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { js("pause"); return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { js("seek", 30); return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { js("seek", -30); return true }
+
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                if (event.repeatCount > 0) return true
+                when {
+                    cursor.shown -> tap(cursor.cx, cursor.cy)
+                    // plein écran : vrai appui au centre (le lecteur démarre / se met en pause comme au doigt)
+                    mode == MODE_THEATER -> tap(root.width / 2f, root.height / 2f)
+                    videoDetected -> js("toggle")
+                    else -> tap(root.width / 2f, root.height / 2f)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val dir = if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                if (playing && videoDetected && !cursor.shown) { js("seek", 10 * dir); return true }
+                moveCursor(dir * step, 0f); return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                val dir = if (code == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                moveCursor(0f, dir * step); return true
+            }
+            KeyEvent.KEYCODE_BACK -> {
+                if (event.repeatCount > 0) return true
+                when {
+                    customView != null -> web.webChromeClient?.onHideCustomView()
+                    playing && cursor.shown && videoDetected -> cursor.shown = false
+                    mode == MODE_WEB && web.canGoBack() -> web.goBack()
+                    else -> finish()
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun moveCursor(dx: Float, dy: Float) {
+        if (!cursor.shown) { cursor.shown = true; if (cursor.cx == 0f) cursor.center() }
+        cursor.moveBy(dx, dy)
+        // défilement en bord d'écran
+        val edge = 40 * resources.displayMetrics.density
+        if (customView == null) {
+            if (dy > 0 && cursor.cy >= root.height - edge) web.evaluateJavascript("window.scrollBy(0, ${(dy * 3).toInt()})", null)
+            if (dy < 0 && cursor.cy <= edge) web.evaluateJavascript("window.scrollBy(0, ${(dy * 3).toInt()})", null)
+        }
+        ui.removeCallbacks(hideCursor)
+        ui.postDelayed(hideCursor, 3500)
+    }
+
+    private fun tap(x: Float, y: Float) {
+        val target: View = customView ?: web
+        val t = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0).apply { source = android.view.InputDevice.SOURCE_TOUCHSCREEN }
+        val up = MotionEvent.obtain(t, t + 60, MotionEvent.ACTION_UP, x, y, 0).apply { source = android.view.InputDevice.SOURCE_TOUCHSCREEN }
+        target.dispatchTouchEvent(down)
+        target.dispatchTouchEvent(up)
+        down.recycle(); up.recycle()
+    }
+
+    private fun js(cmd: String, value: Int = 0) {
+        web.evaluateJavascript("window.__tvBroadcast && window.__tvBroadcast('$cmd', $value)", null)
+    }
+
+    private var lastToast = 0L
+    private fun toast(msg: String) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastToast < 1500) return
+        lastToast = now
+        ui.post { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+    }
+
+    override fun onPause() { maybeSave(true); super.onPause(); web.onPause() }
+    override fun onResume() { super.onResume(); web.onResume() }
+
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        (web.parent as? ViewGroup)?.removeView(web)
+        web.stopLoading()
+        web.destroy()
+        super.onDestroy()
+    }
+}

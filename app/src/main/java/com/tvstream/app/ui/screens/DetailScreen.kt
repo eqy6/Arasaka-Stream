@@ -1,0 +1,371 @@
+package com.tvstream.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.tvstream.app.data.Detail
+import com.tvstream.app.data.Player
+import com.tvstream.app.data.Prefs
+import com.tvstream.app.data.Profiles
+import com.tvstream.app.data.Repository
+import com.tvstream.app.player.PlayerActivity
+import com.tvstream.app.ui.Entry
+import com.tvstream.app.ui.Load
+import com.tvstream.app.ui.LocalNav
+import com.tvstream.app.ui.Screen
+import com.tvstream.app.ui.buildMeta
+import com.tvstream.app.ui.components.Badge
+import com.tvstream.app.ui.components.Chip
+import com.tvstream.app.ui.components.ErrorView
+import com.tvstream.app.ui.components.Loading
+import com.tvstream.app.ui.components.SeenBadge
+import com.tvstream.app.ui.fmtTime
+import com.tvstream.app.ui.playWithResume
+import com.tvstream.app.ui.rememberLoad
+import com.tvstream.app.ui.resumeProgress
+import com.tvstream.app.ui.theme.TvColors
+import kotlinx.coroutines.CancellationException
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+
+@Composable
+fun DetailScreen(entry: Entry, screen: Screen.Detail) {
+    val ctx = LocalContext.current
+    val (state, retry) = rememberLoad(entry, "detail|${screen.url}") { Repository.detail(screen.url) }
+    when (state) {
+        Load.Loading -> Box(Modifier.fillMaxSize()) {
+            screen.poster?.let { Backdrop(it) }
+            Loading()
+        }
+        is Load.Error -> ErrorView(state.message, listOf(
+            "Réessayer" to retry,
+            "Ouvrir en mode web" to { PlayerActivity.start(ctx, screen.url, Prefs.baseUrl, PlayerActivity.MODE_WEB) },
+        ))
+        is Load.Ok -> DetailContent(entry, state.data)
+    }
+}
+
+@Composable
+private fun Backdrop(url: String) {
+    // style PS4 : affiche floutée sur tout l'écran, assombrie à gauche et vers le bas
+    AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.5f))
+    Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to TvColors.Bg.copy(alpha = 0.95f), 1f to TvColors.Bg.copy(alpha = 0.35f))))
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color.Transparent, 0.9f to TvColors.Bg)))
+}
+
+@Composable
+private fun DetailContent(entry: Entry, d: Detail) {
+    val ctx = LocalContext.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    @Suppress("UNUSED_VARIABLE") val v = Profiles.version
+
+    val prog = Profiles.progressFor(d.url)
+    val profileLang = Profiles.current?.lang ?: "VF"
+    var langIdx by rememberSaveable {
+        mutableIntStateOf(
+            d.langs.indexOfFirst { it.lang == prog?.meta?.lang }.takeIf { it >= 0 }
+                ?: d.langs.indexOfFirst { it.lang == profileLang }.takeIf { it >= 0 }   // langue par défaut du profil
+                ?: 0
+        )
+    }
+    var epIdx by rememberSaveable {
+        mutableIntStateOf(
+            if (prog != null && prog.meta.series && prog.meta.lang == d.langs.getOrNull(langIdx)?.lang)
+                (if (prog.completed) prog.meta.episodeIndex + 1 else prog.meta.episodeIndex)
+                    .takeIf { it in (d.langs.getOrNull(langIdx)?.episodes?.indices ?: IntRange.EMPTY) } ?: -1
+            else -1
+        )
+    }
+    var epPlayers by remember { mutableStateOf<List<Player>?>(null) }
+    var epLoading by remember { mutableStateOf(false) }
+    var focusPlayersTick by remember { mutableIntStateOf(0) }
+    val firstPlayerFocus = remember { FocusRequester() }
+
+    val lang = d.langs.getOrNull(langIdx)
+    val episode = lang?.episodes?.getOrNull(epIdx)
+
+    LaunchedEffect(langIdx, epIdx) {
+        epPlayers = null
+        val ep = episode ?: return@LaunchedEffect
+        if (ep.players.isNotEmpty()) { epPlayers = ep.players; return@LaunchedEffect }
+        val page = ep.pageUrl ?: return@LaunchedEffect
+        epLoading = true
+        try { epPlayers = Repository.detail(page).players } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        epLoading = false
+    }
+    val players = epPlayers ?: if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
+    LaunchedEffect(focusPlayersTick, players.size) {
+        if (focusPlayersTick > 0 && players.isNotEmpty()) runCatching { firstPlayerFocus.requestFocus() }
+    }
+
+    fun play(i: Int, p: Player) {
+        val episodePage = episode?.pageUrl?.takeIf { episode.players.isEmpty() }
+        playWithResume(ctx, buildMeta(d, lang, epIdx, episode, i, p, episodePage))
+    }
+
+    val filmSeen = d.langs.isEmpty() && Profiles.isFilmSeen(d.url)
+    val initialTarget = when {
+        entry.focusKey != null -> null
+        prog != null -> "resume"
+        d.langs.isNotEmpty() -> if (epIdx >= 0) "ep|$epIdx" else "ep|0"
+        players.isNotEmpty() -> "player|0"
+        else -> "web"
+    }
+    fun wantsFocus(key: String) = entry.focusKey == key || initialTarget == key
+
+    // Sections communes TV / téléphone : reprendre, langue, épisodes, lecteurs, saisons, options
+    val body: @Composable () -> Unit = {
+        Column {
+                // ---- Reprendre
+                if (prog != null) {
+                    RowTitle("Continuer")
+                    val label = when {
+                        prog.completed && prog.meta.series -> "▶  Épisode suivant (${prog.meta.lang})"
+                        prog.meta.series -> "▶  Reprendre ${prog.meta.episode} · ${prog.meta.lang} · ${fmtTime(prog.position)}"
+                        else -> "▶  Reprendre à ${fmtTime(prog.position)}"
+                    } + (prog.meta.playerName?.let { "  ·  $it" } ?: "")
+                    Row(Modifier.padding(rowPadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Chip(label, { scope.launch { resumeProgress(ctx, prog) } },
+                            requestInitialFocus = wantsFocus("resume"), onFocused = { entry.focusKey = "resume" })
+                        Chip("Retirer", { Profiles.removeProgress(d.url) })
+                    }
+                }
+
+                // ---- Langue
+                if (d.langs.size > 1 || (d.langs.size == 1 && d.langs[0].lang != "Épisodes")) {
+                    RowTitle("Langue")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
+                        itemsIndexed(d.langs) { i, g ->
+                            val key = "lang|$i"
+                            Chip(
+                                "${g.lang}  (${g.episodes.size})", { langIdx = i; epIdx = -1 }, selected = i == langIdx,
+                                requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key },
+                            )
+                        }
+                    }
+                }
+
+                // ---- Épisodes (✓ = vu, ● = en cours)
+                if (lang != null && lang.episodes.isNotEmpty()) {
+                    RowTitle(if (episode != null) "Épisodes · sélection : ${episode.name}" else "Épisodes")
+                    LazyRow(state = rememberLazyListState(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = rowPadding) {
+                        itemsIndexed(lang.episodes, key = { i, e -> "${lang.lang}|$i|${e.name}" }) { i, ep ->
+                            val key = "ep|$i"
+                            val seen = Profiles.isSeen(d.url, lang.lang, ep.name)
+                            val inProgress = prog != null && !prog.completed && prog.meta.episode == ep.name && prog.meta.lang == lang.lang
+                            val name = ep.name.replace(Regex("(?i)^[ée]pisode"), "Épisode")
+                            Chip(
+                                (if (seen) "✓ " else "") + name,
+                                { epIdx = i; focusPlayersTick++ },
+                                selected = i == epIdx,
+                                dot = inProgress,
+                                requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key },
+                            )
+                        }
+                    }
+                }
+
+                // ---- Lecteurs
+                RowTitle(
+                    when {
+                        epLoading -> "Lecteurs · chargement…"
+                        d.langs.isNotEmpty() && episode == null -> "Lecteurs (choisis un épisode)"
+                        else -> "Lecteurs"
+                    }
+                )
+                if (players.isEmpty()) {
+                    if (!(d.langs.isNotEmpty() && episode == null)) Text("Aucun lecteur détecté automatiquement sur cette page.", color = TvColors.TextDim,
+                        style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
+                        itemsIndexed(players, key = { i, p -> "$i|${p.url ?: p.click?.selector}" }) { i, p ->
+                            val key = "player|$i"
+                            Chip(
+                                "▶  ${p.name}", { play(i, p) },
+                                focusRequester = if (i == 0) firstPlayerFocus else null,
+                                requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key },
+                            )
+                        }
+                    }
+                }
+
+                // ---- Saisons
+                if (d.seasons.isNotEmpty()) {
+                    RowTitle("Saisons")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = rowPadding) {
+                        itemsIndexed(d.seasons) { i, s ->
+                            val key = "season|$i"
+                            Chip(s.title, { nav.push(Screen.Detail(s.url, s.title, d.poster)) },
+                                requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key })
+                        }
+                    }
+                }
+
+                RowTitle("Autres options")
+                Row(Modifier.padding(rowPadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val listed = Profiles.inList(d.url)
+                    Chip(if (listed) "✓ Dans ${Profiles.listName().lowercase().replaceFirstChar { it.uppercase() }}" else "+ ${Profiles.listName()}",
+                        { Profiles.toggleList(d.url, d.title, d.poster) }, selected = listed,
+                        onFocused = { entry.focusKey = "list" }, requestInitialFocus = entry.focusKey == "list")
+                    if (com.tvstream.app.ui.LocalIsTv.current) Chip("Ouvrir la page en mode web", {
+                        PlayerActivity.start(ctx, d.url, Prefs.baseUrl, PlayerActivity.MODE_WEB, d.title)
+                    }, requestInitialFocus = wantsFocus("web"), onFocused = { entry.focusKey = "web" })
+                }
+                // ligne à part : le bouton s'affiche toujours en entier
+                if (d.langs.isEmpty()) {
+                    Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+                        Chip(if (filmSeen) "✕  Marquer comme non vu" else "✓  Marquer comme vu", {
+                            if (filmSeen) Profiles.unmarkFilm(d.url) else Profiles.markSeen(d.url, null, null)
+                        }, onFocused = { entry.focusKey = "seen" }, requestInitialFocus = entry.focusKey == "seen")
+                    }
+                }
+                // téléphone : « mode web » sur sa propre ligne, sous les autres boutons (toujours affiché en entier)
+                if (!com.tvstream.app.ui.LocalIsTv.current) {
+                    Row(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+                        Chip("🌐  Ouvrir la page en mode web", {
+                            PlayerActivity.start(ctx, d.url, Prefs.baseUrl, PlayerActivity.MODE_WEB, d.title)
+                        })
+                    }
+                }
+        }
+    }
+
+    if (!com.tvstream.app.ui.LocalIsTv.current) {
+        // ---- Téléphone : une seule colonne qui défile
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(bottom = 32.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)) {
+            Box(Modifier.fillMaxWidth().height(400.dp)) {
+                AsyncImage(d.poster, null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().blur(34.dp).alpha(0.5f))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.2f), 0.55f to Color.Transparent, 1f to TvColors.Bg)))
+                AsyncImage(d.poster, d.title, contentScale = ContentScale.Crop,
+                    modifier = Modifier.align(Alignment.Center).padding(top = 30.dp).width(210.dp).height(315.dp)
+                        .shadow(30.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(TvColors.SurfaceHi))
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(d.title, style = MaterialTheme.typography.headlineSmall, color = TvColors.Text, textAlign = TextAlign.Center)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (filmSeen) SeenBadge()
+                    d.badges.take(3).forEach { Badge(it) }
+                    val meta = listOfNotNull(d.year, d.duration).joinToString("  •  ")
+                    if (meta.isNotEmpty()) Text(meta, color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (d.genres.isNotEmpty()) Text(d.genres.joinToString(" / "), color = TvColors.Accent, style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+            }
+            d.synopsis?.let {
+                Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge, maxLines = 7, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp))
+            }
+            d.info.take(4).forEach { (k, value) ->
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)) {
+                    Text(k.uppercase(), color = TvColors.TextDim, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(110.dp).padding(top = 3.dp))
+                    Text(value, color = TvColors.Text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            body()
+        }
+        return
+    }
+
+    val scroll = rememberScrollState()
+    // à l'ouverture : en-tête visible (le focus initial sur les lecteurs faisait défiler la page) ;
+    // seulement quand la cible est dans la première ligne (film, reprise), sinon elle serait cachée
+    LaunchedEffect(d.url) {
+        if (entry.focusKey == null && (prog != null || d.langs.isEmpty())) { kotlinx.coroutines.delay(350); scroll.animateScrollTo(0) }
+    }
+    Box(Modifier.fillMaxSize()) {
+        d.poster?.let { Backdrop(it) }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 40.dp)) {
+            // ---- En-tête : affiche à gauche, infos à droite (comme la PS4)
+            Row(Modifier.padding(start = 40.dp, end = 40.dp, top = 34.dp)) {
+                AsyncImage(
+                    d.poster, d.title, contentScale = ContentScale.Crop,
+                    modifier = Modifier.width(190.dp).height(285.dp).shadow(24.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp)).background(TvColors.SurfaceHi)
+                )
+                Spacer(Modifier.width(34.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(d.title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = Color.White,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val meta = listOfNotNull(d.year, d.duration,
+                            d.langs.firstOrNull()?.let { "${it.episodes.size} épisodes" }).joinToString("  ·  ")
+                        if (meta.isNotEmpty()) Text(meta, color = TvColors.Text, style = MaterialTheme.typography.titleMedium)
+                        if (filmSeen) SeenBadge()
+                        d.badges.take(3).forEach { Badge(it) }
+                    }
+                    if (d.genres.isNotEmpty()) {
+                        Text(d.genres.joinToString("  ·  "), color = TvColors.TextDim, style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                    }
+                    d.synopsis?.let {
+                        Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.95f))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    d.info.take(2).forEach { (k, value) ->
+                        Row(Modifier.padding(top = 2.dp)) {
+                            Text("$k : ", color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            Text(value, color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.padding(start = 12.dp)) { body() }
+        }
+    }
+}
+
+private val rowPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp)
+
+@Composable
+private fun RowTitle(t: String) {
+    Text(t, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TvColors.Text,
+        modifier = Modifier.padding(start = 8.dp, top = 10.dp))
+}

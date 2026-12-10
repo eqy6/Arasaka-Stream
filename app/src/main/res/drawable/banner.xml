@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bannière Android TV 320x180dp -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#FF0E1014" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#FFE50914" android:pathData="M0,150h320v30h-320z" />
+    <!-- écran -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="6"
+        android:pathData="M60,30h120a10,10 0,0 1,10 10v70a10,10 0,0 1,-10 10h-120a10,10 0,0 1,-10 -10v-70a10,10 0,0 1,10 -10z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M95,135h50v6h-50z" />
+    <!-- play -->
+    <path android:fillColor="#FFE50914" android:pathData="M105,55L145,75L105,95Z" />
+    <!-- barres de catalogue -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M210,40h70v14h-70z" />
+    <path android:fillColor="#FF9AA0AA" android:pathData="M210,66h55v10h-55z" />
+    <path android:fillColor="#FF9AA0AA" android:pathData="M210,86h62v10h-62z" />
+    <path android:fillColor="#FF9AA0AA" android:pathData="M210,106h45v10h-45z" />
+</vector>

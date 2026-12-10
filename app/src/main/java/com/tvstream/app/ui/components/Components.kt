@@ -1,0 +1,270 @@
+package com.tvstream.app.ui.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.tvstream.app.data.MediaItem
+import com.tvstream.app.ui.theme.TvColors
+
+/**
+ * Élément focalisable à la télécommande : zoom + bordure blanche + halo.
+ * `clickable` gère DPAD_CENTER / ENTER nativement.
+ */
+@Composable
+fun TvFocusable(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(10.dp),
+    focusedScale: Float = 1.08f,
+    focusRequester: FocusRequester? = null,
+    requestInitialFocus: Boolean = false,
+    onFocused: () -> Unit = {},
+    content: @Composable BoxScope.(focused: Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) focusedScale else 1f, label = "focusScale")
+    val fr = focusRequester ?: remember { FocusRequester() }
+    if (requestInitialFocus) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+    Box(
+        modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(if (focused) Modifier.shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+            .clip(shape)
+            .border(if (focused) 3.dp else 0.dp, if (focused) TvColors.Focus else Color.Transparent, shape)
+            .focusRequester(fr)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+    ) { content(focused) }
+}
+
+@Composable
+fun Badge(text: String) {
+    val bg = when (text.uppercase()) {
+        "VF", "FRENCH", "VFF", "VFQ" -> TvColors.Vf
+        "VOSTFR", "VOST" -> TvColors.Vostfr
+        else -> TvColors.Accent
+    }
+    Text(
+        text, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
+        modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(bg).padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+val CARD_W = 150.dp
+val CARD_H = 225.dp
+
+@Composable
+fun PosterCard(
+    item: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    width: Dp = com.tvstream.app.ui.LocalDims.current.cardW,
+    focusRequester: FocusRequester? = null,
+    requestInitialFocus: Boolean = false,
+    onFocused: () -> Unit = {},
+) {
+    if (item.isTextOnly) {
+        TextTile(item, onClick, modifier, focusRequester, requestInitialFocus, onFocused)
+        return
+    }
+    Column(modifier.width(width)) {
+        TvFocusable(onClick, Modifier.width(width).height(width * 1.5f), focusRequester = focusRequester,
+            requestInitialFocus = requestInitialFocus, onFocused = onFocused) {
+            AsyncImage(item.poster, item.title, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
+            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                item.badges.take(3).forEach { Badge(it) }
+            }
+            @Suppress("UNUSED_VARIABLE") val v = com.tvstream.app.data.Profiles.version
+            if (com.tvstream.app.data.Profiles.isFilmSeen(item.url)) {
+                Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.BottomEnd) { SeenBadge() }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, color = TvColors.Text)
+        item.subtitle?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun SeenBadge() = Text(
+    "✓ Vu", color = Color.White, style = MaterialTheme.typography.labelSmall,
+    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFF16A34A)).padding(horizontal = 6.dp, vertical = 2.dp)
+)
+
+/** Tuile des listes texte ("Derniers épisodes ajoutés" / "Saison complète") avec affiche chargée à la demande. */
+@Composable
+fun TextTile(
+    item: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    requestInitialFocus: Boolean = false,
+    onFocused: () -> Unit = {},
+) {
+    var poster by remember(item.url) { mutableStateOf<String?>(null) }
+    LaunchedEffect(item.url) { poster = com.tvstream.app.data.Repository.poster(item.url) }
+    TvFocusable(onClick, modifier.width(com.tvstream.app.ui.LocalDims.current.tileW).height(120.dp), focusedScale = 1.05f, focusRequester = focusRequester,
+        requestInitialFocus = requestInitialFocus, onFocused = onFocused) { focused ->
+        Row(Modifier.fillMaxSize().background(if (focused) TvColors.SurfaceHi else TvColors.Surface)) {
+            AsyncImage(poster, item.title, contentScale = ContentScale.Crop,
+                modifier = Modifier.width(80.dp).fillMaxHeight().background(TvColors.Bg))
+            Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis, color = TvColors.Text)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { item.badges.forEach { Badge(it) } }
+            }
+        }
+    }
+}
+
+/** Carte « Reprendre » : affiche + barre de progression. */
+@Composable
+fun ResumeCard(
+    item: MediaItem,
+    progress: Float,
+    onClick: () -> Unit,
+    requestInitialFocus: Boolean = false,
+    onFocused: () -> Unit = {},
+) {
+    val cw = com.tvstream.app.ui.LocalDims.current.cardW
+    Column(Modifier.width(cw)) {
+        TvFocusable(onClick, Modifier.width(cw).height(cw * 1.5f), requestInitialFocus = requestInitialFocus, onFocused = onFocused) {
+            AsyncImage(item.poster, item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("▶", style = MaterialTheme.typography.headlineLarge, color = Color.White,
+                    modifier = Modifier.clip(RoundedCornerShape(30.dp)).background(Color(0x99000000)).padding(horizontal = 18.dp, vertical = 6.dp))
+            }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
+                Box(Modifier.fillMaxWidth().height(6.dp).background(Color(0x88000000)))
+                Box(Modifier.fillMaxWidth(progress.coerceIn(0.02f, 1f)).height(6.dp).background(TvColors.Accent))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, color = TvColors.Text)
+        item.subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
+}
+
+/** Bouton / puce texte focalisable. */
+@Composable
+fun Chip(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    dot: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    requestInitialFocus: Boolean = false,
+    onFocused: () -> Unit = {},
+    padding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+    avatar: Int? = null,
+    fill: Boolean = false,
+) {
+    TvFocusable(onClick, modifier, shape = RoundedCornerShape(22.dp), focusedScale = 1.1f,
+        focusRequester = focusRequester, requestInitialFocus = requestInitialFocus, onFocused = onFocused) { focused ->
+        Row(
+            Modifier
+                .background(
+                    when {
+                        selected -> TvColors.Accent
+                        focused -> Color.White
+                        else -> TvColors.SurfaceHi
+                    }
+                )
+                .then(if (fill) Modifier.fillMaxWidth() else Modifier)
+                .padding(padding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (fill) Arrangement.Center else Arrangement.Start,
+        ) {
+            if (avatar != null) {
+                Avatar(avatar, 24.dp, Modifier.clip(RoundedCornerShape(6.dp)))
+                Spacer(Modifier.width(10.dp))
+            }
+            if (dot) {
+                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (selected) Color.White else TvColors.Accent))
+                Spacer(Modifier.width(8.dp))
+            }
+            // espaces / retours à la ligne du site (sinon le texte « remplit » le bouton et n'est plus centré)
+            val clean = remember(text) { text.replace(Regex("""[\s ]+"""), " ").trim() }
+            Text(
+                clean, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                textAlign = if (fill) TextAlign.Center else null,
+                color = if (focused && !selected) Color.Black else Color.White
+            )
+        }
+    }
+}
+
+@Composable
+fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    CircularProgressIndicator(color = TvColors.Accent)
+}
+
+@Composable
+fun ErrorView(message: String, actions: List<Pair<String, () -> Unit>>) {
+    Column(
+        Modifier.fillMaxSize().padding(48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("Oups", style = MaterialTheme.typography.headlineLarge, color = TvColors.Text)
+        Spacer(Modifier.height(12.dp))
+        Text(message, style = MaterialTheme.typography.bodyLarge, color = TvColors.TextDim, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(0.7f))
+        Spacer(Modifier.height(28.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            actions.forEachIndexed { i, (label, action) -> Chip(label, action, requestInitialFocus = i == 0) }
+        }
+    }
+}
