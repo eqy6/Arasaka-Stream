@@ -53,6 +53,13 @@ private fun AppRoot() {
             else -> {}
         }
     }
+    // Heure de l'appareil fausse (TV souvent en retard) → certains lecteurs refusés : prévenir une fois
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(10_000)
+        com.tvstream.app.data.Http.clockWarning()?.let {
+            android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     BackHandler(enabled = nav.stack.size > 1) {
         val gone = nav.current
         if (nav.pop()) holder.removeState(gone.id.toString())

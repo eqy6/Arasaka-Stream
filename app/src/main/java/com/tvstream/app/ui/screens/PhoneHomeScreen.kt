@@ -168,8 +168,10 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
             Column(Modifier.fillMaxWidth().padding(top = 10.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(greeting(), style = MaterialTheme.typography.titleMedium, color = TvColors.TextDim)
             // affiche + titre changent ensemble (sinon le titre suivant apparaît sur l'ancienne affiche)
-            Crossfade(item, animationSpec = tween(500), label = "phoneHeroPoster") { it ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // pleine largeur + centré : pendant le fondu, l'ancienne et la nouvelle affiche sont superposées
+            // (sinon la boîte du fondu prend la largeur du plus long titre et aligne à gauche → décalage puis saut)
+            Crossfade(item, Modifier.fillMaxWidth(), animationSpec = tween(500), label = "phoneHeroPoster") { it ->
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     AsyncImage(it.poster, it.title, contentScale = ContentScale.Crop,
                         modifier = Modifier.padding(top = 10.dp).width(200.dp).height(300.dp)
                             .shadow(28.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))

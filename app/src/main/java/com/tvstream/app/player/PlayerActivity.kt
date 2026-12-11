@@ -312,6 +312,15 @@ class PlayerActivity : Activity() {
             return true
         }
 
+        /** Certificat refusé (la page ou le lecteur ne se chargera pas) : si l'heure de l'appareil est fausse, le dire. */
+        override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
+            android.util.Log.i("TVStream", "SSL_ERR ${error.primaryError} ${Uri.parse(error.url).host}")
+            handler.cancel()
+            com.tvstream.app.data.Http.clockWarning()?.let { msg ->
+                if (!clockWarned) { clockWarned = true; ui.post { Toast.makeText(this@PlayerActivity, msg, Toast.LENGTH_LONG).show() } }
+            }
+        }
+
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             android.util.Log.i("TVStream", "page mode=$mode url=$url")
             mainHost = Uri.parse(url).host
@@ -514,6 +523,7 @@ class PlayerActivity : Activity() {
     }
 
     private var deadLink = false
+    private var clockWarned = false
 
     /** Le plein écran n'a pas pris : on rend la page du site telle quelle, avec le curseur. */
     private fun fallbackToWeb() {

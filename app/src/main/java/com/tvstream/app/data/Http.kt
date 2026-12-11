@@ -35,6 +35,26 @@ object Http {
         }
     }
 
+    /**
+     * Décalage horloge de l'appareil ↔ serveurs (ms, positif = appareil en retard), d'après l'en-tête Date.
+     * Une TV en retard de quelques jours rejette des certificats récents (ex. JW Player : Vidara…).
+     */
+    @Volatile var clockSkewMs: Long? = null
+        private set
+
+    private fun noteServerTime(serverMs: Long) { clockSkewMs = serverMs - System.currentTimeMillis() }
+
+    /** Texte d'alerte si l'heure de l'appareil est fausse de plus de 3 h, sinon null. */
+    fun clockWarning(): String? {
+        val skew = clockSkewMs ?: return null
+        if (kotlin.math.abs(skew) < 3 * 3600_000L) return null
+        val h = kotlin.math.abs(skew) / 3600_000L
+        val ecart = if (h >= 48) "${h / 24} jours" else "$h h"
+        val sens = if (skew > 0) "en retard" else "en avance"
+        return "L'heure de l'appareil est $sens de $ecart : certains lecteurs (Vidara…) ne marcheront pas. " +
+            "Mets la date et l'heure en automatique dans les paramètres."
+    }
+
     lateinit var client: OkHttpClient
         private set
     lateinit var imageClient: OkHttpClient
@@ -54,7 +74,7 @@ object Http {
                     .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                     .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.6")
                     .build()
-                chain.proceed(req)
+                chain.proceed(req).also { resp -> resp.headers.getDate("Date")?.let { noteServerTime(it.time) } }
             }
             .build()
         imageClient = client.newBuilder()
