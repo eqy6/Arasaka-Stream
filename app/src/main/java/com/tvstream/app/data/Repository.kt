@@ -65,7 +65,8 @@ object Repository {
         val a = main.await(); val b = anime.await()
         if (a.isFailure && b.isFailure) throw (a.exceptionOrNull() ?: Exception("Recherche impossible"))
         val items = (a.getOrNull()?.items.orEmpty() + b.getOrNull()?.items.orEmpty()).distinctBy { it.url }
-        PageData(null, items, null)
+        // sagas regroupées, saisons / suites dans l'ordre
+        PageData(null, SearchSort.sort(items), null)
     }
 
     private suspend fun searchOn(siteBase: String, query: String): PageData {

@@ -109,6 +109,7 @@
   }
   function act(cmd, val) {
     if (cmd === 'report') { reported = false; reportVideo(); checkDead(); return; }
+    if (cmd === 'theater') { tvTheater = !!val; return; }
     var v = mainVideo(); if (!v) return;
     try {
       if (cmd === 'toggle') { if (v.paused) v.play(); else v.pause(); }
@@ -141,6 +142,7 @@
     else if (name === 'onVideo') window.TvBridge.onVideo(!!a);
     else if (name === 'onDead') window.TvBridge.onDead();
     else if (name === 'onVideoHost') window.TvBridge.onVideoHost(String(a), Number(b) || 0);
+    else if (name === 'onFullscreenExit') window.TvBridge.onFullscreenExit();
   }
   function bridge(name, a, b) {
     try { if (window.TvBridge && window.TvBridge[name]) { callBridge(name, a, b); return; } } catch (e) {}
@@ -182,6 +184,37 @@
       try { v.setAttribute('playsinline', ''); if (v.paused && window.__tvAutoplay !== false) v.play(); } catch (e) {}
     }
   }
+
+  // 5) Bouton plein écran des lecteurs : dans l'app la vidéo est déjà en plein écran (mode « théâtre »),
+  //    le bouton ne changeait rien et on restait coincé dans le film → il sert à quitter la vidéo.
+  var tvTheater = false;
+  (function () {
+    function wrap(orig) {
+      return function () {
+        var gesture = !navigator.userActivation || navigator.userActivation.isActive;
+        if (tvTheater && gesture) { bridge('onFullscreenExit'); return Promise.resolve(); }
+        return orig ? orig.apply(this, arguments) : Promise.resolve();
+      };
+    }
+    try {
+      var EP = Element.prototype;
+      ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen'].forEach(function (k) {
+        if (EP[k] || k === 'requestFullscreen') EP[k] = wrap(EP[k]);
+      });
+      if (window.HTMLVideoElement) {
+        var VP = HTMLVideoElement.prototype;
+        ['webkitEnterFullscreen', 'webkitEnterFullScreen'].forEach(function (k) { if (VP[k]) VP[k] = wrap(VP[k]); });
+      }
+      var DP = Document.prototype;
+      ['exitFullscreen', 'webkitExitFullscreen', 'webkitCancelFullScreen'].forEach(function (k) {
+        var o = DP[k] || document[k]; if (o) DP[k] = wrap(o);
+      });
+      // plein écran annoncé disponible : sinon certains lecteurs désactivent le bouton
+      ['fullscreenEnabled', 'webkitFullscreenEnabled'].forEach(function (k) {
+        try { Object.defineProperty(DP, k, { get: function () { return true; }, configurable: true }); } catch (e) {}
+      });
+    } catch (e) {}
+  })();
 
   function tick() { addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); }
   document.addEventListener('DOMContentLoaded', tick);

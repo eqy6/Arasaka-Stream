@@ -77,7 +77,7 @@ class PlayerActivity : Activity() {
                 putExtra(EXTRA_TITLE, meta.title)
                 putExtra(EXTRA_META, Profiles.metaToJson(meta).toString())
                 putExtra(EXTRA_SEEK, seek)
-                putExtra(EXTRA_PL_FIRST, meta.playerIndex == 0 && meta.episodeClick != null)
+                putExtra(EXTRA_PL_FIRST, meta.playerIndex == 0)
             })
         }
 
@@ -234,7 +234,7 @@ class PlayerActivity : Activity() {
             android.util.Log.i("TVStream", "VIDEO_OK mode=$mode")
             videoDetected = true
             ui.post {
-                if (playing) cursor.shown = false
+                if (playing) { cursor.shown = false; js("theater", 1) }
                 overlay.visibility = View.GONE
                 if (seekTo > 5 && !seekDone) {
                     seekDone = true
@@ -260,6 +260,16 @@ class PlayerActivity : Activity() {
                 val k = if (cssWidth > 0) web.width / cssWidth else 1.0
                 android.util.Log.i("TVStream", "tap natif css=($x,$y) → (${x * k},${y * k})")
                 tap((x * k).toFloat(), (y * k).toFloat())
+            }
+        }
+
+        /** Bouton plein écran du lecteur appuyé pendant la lecture : on quitte la vidéo (position enregistrée). */
+        @JavascriptInterface
+        fun onFullscreenExit() {
+            ui.post {
+                if (!playing) return@post
+                android.util.Log.i("TVStream", "FULLSCREEN_EXIT")
+                maybeSave(true); finish()
             }
         }
 
@@ -316,7 +326,7 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE && !driverStarted) {
                 driverStarted = true
                 view.evaluateJavascript(driverJs(), null)
-                ui.postDelayed({ if (mode == MODE_PAGE) onPlayerResolved("") }, 25000)
+                ui.postDelayed({ if (mode == MODE_PAGE) onPlayerResolved("") }, 32_000)
             } else if (mode == MODE_VIDEO && overlay.visibility == View.VISIBLE) {
                 ui.postDelayed({ overlay.visibility = View.GONE }, 600)
             }
@@ -391,12 +401,17 @@ class PlayerActivity : Activity() {
                     e=all[c.ord]||all[0]||null; }
             return e;
           }
-          // VRAI appui écran (natif) : le site refuse les clics simulés en JS (lien « expiré »)
-          function click(e){ if(!e) return; try{ e.scrollIntoView({block:'center'}); }catch(x){}
+          // VRAI appui écran (natif) : le site refuse les clics simulés en JS (lien « expiré »).
+          // Avant d'appuyer, on vérifie que c'est bien ce bouton qui est sous le doigt
+          // (pubs ou images qui finissent de charger peuvent décaler la page → mauvais lecteur).
+          function click(e, tries){ if(!e) return; tries=tries||0;
+            try{ e.scrollIntoView({block:'center'}); }catch(x){}
             setTimeout(function(){
               var r=e.getBoundingClientRect();
-              if(r.width>0 && r.height>0) TvBridge.tapCss(r.left+r.width/2, r.top+r.height/2, window.innerWidth);
-              else e.click();
+              if(!(r.width>0 && r.height>0)){ e.click(); return; }
+              var x=r.left+r.width/2, y=r.top+r.height/2, hit=document.elementFromPoint(x,y);
+              if(hit && hit!==e && !e.contains(hit) && !hit.contains(e) && tries<4){ setTimeout(function(){ click(e, tries+1); }, 500); return; }
+              TvBridge.tapCss(x, y, window.innerWidth);
             }, 350); }
           function frameSrc(){ var best=null, ba=-1;
             [].forEach.call(document.querySelectorAll('iframe'), function(f){
@@ -406,27 +421,33 @@ class PlayerActivity : Activity() {
               if(!player) return;
               var r=f.getBoundingClientRect(), a=r.width*r.height + (/player/.test(hint)?1e7:0); if(a>ba){ ba=a; best=f.src; } });
             return best; }
-          // 1) laisser la page charger son lecteur par défaut (sinon on le prend pour celui choisi)
+          // 1) laisser la page charger son lecteur par défaut AVANT de choisir le nôtre : sinon, sur une connexion
+          //    lente, il arrive après notre clic et on le prend pour celui choisi (→ toujours le Lecteur 1)
           setTimeout(function(){
             var beforeEp=frameSrc();
             if(ep) click(find(ep));
-            setTimeout(function(){
-              var before=frameSrc();
-              // l'épisode a déjà chargé le Lecteur 1 : ne pas recliquer (ça peut invalider le lien)
-              var skip = ep && plFirst && before && before!==beforeEp;
+            var w=0, prev=null, st=0;
+            var wait=setInterval(function(){
+              var s=frameSrc(); w++;
+              if(s===prev) st++; else { st=0; prev=s; }
+              var ready = s && st>=2 && (!ep || s!==beforeEp || w>14);
+              if(ready || w>24){ clearInterval(wait); choose(s); }
+            }, 300);
+            function choose(before){
+              // le lecteur demandé est celui que la page a déjà chargé : ne pas recliquer (ça peut invalider le lien)
+              var skip = plFirst && before && (!ep || before!==beforeEp);
               if(pl && !skip) click(find(pl));
-              if(skip){ before = null; }
               // 2) attendre un changement APRÈS notre clic, puis que l'URL soit stable 1,2 s
               var n=0, last=null, stable=0, changed=false;
               var iv=setInterval(function(){
                 var s=frameSrc(); n++;
                 if(s && s!==before) changed=true;
                 if(s===last) stable++; else { stable=0; last=s; }
-                var ok = s && stable>=4 && (changed || !pl || n>20);
+                var ok = s && stable>=4 && (changed || !pl || skip || n>40);
                 if(ok){ clearInterval(iv); TvBridge.onPlayerUrl(s); }
-                else if(n>70){ clearInterval(iv); TvBridge.onPlayerUrl(s||''); }
+                else if(n>55){ clearInterval(iv); TvBridge.onPlayerUrl(s||''); }
               }, 300);
-            }, ep ? 1500 : 300);
+            }
           }, 1500);
         })($ep, $pl, $plFirst);
         """.trimIndent()
@@ -485,7 +506,7 @@ class PlayerActivity : Activity() {
         web.evaluateJavascript(theaterJs(url)) { r ->
             android.util.Log.i("TVStream", "théâtre : $r")
             // les frames déjà chargées pendant le pilotage se re-signalent (vidéo / lien mort)
-            js("report")
+            js("report"); js("theater", 1)
             ui.postDelayed({ if (!videoDetected) overlay.visibility = View.GONE }, 2500)
             // repli : toujours pas de vidéo au bout de 35 s (et lien pas mort) → page en mode web
             ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) fallbackToWeb() }, 35_000)
@@ -499,6 +520,7 @@ class PlayerActivity : Activity() {
         android.util.Log.i("TVStream", "FALLBACK_WEB")
         mode = MODE_WEB
         overlay.visibility = View.GONE
+        js("theater", 0)
         web.evaluateJavascript("""
             (function(){
               document.querySelectorAll('style').forEach(function(st){ if(st.textContent.indexOf('data-tvtheater')>=0) st.remove(); });
