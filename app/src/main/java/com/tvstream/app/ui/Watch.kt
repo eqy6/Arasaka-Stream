@@ -19,11 +19,18 @@ fun buildMeta(d: Detail, lang: LangGroup?, epIndex: Int, ep: Episode?, playerInd
     playerIndex = playerIndex, playerName = p.name, playerClick = p.click, playerUrl = p.url,
 )
 
+/** Minute de reprise pour cette lecture (même épisode, pas terminé), et le lecteur choisi devient celui de la reprise. */
+fun resumeSeekFor(meta: WatchMeta): Double {
+    val prog = Profiles.progressFor(meta.pageUrl)
+    val same = prog != null && !prog.completed && prog.meta.episode == meta.episode && prog.meta.lang == meta.lang
+    // autre lecteur choisi : il devient celui de la reprise, à la même minute
+    if (same && (prog!!.meta.playerIndex != meta.playerIndex || prog.meta.playerName != meta.playerName)) Profiles.switchProgressPlayer(meta)
+    return if (same) prog!!.position else 0.0
+}
+
 /** Lance la lecture en reprenant la position si c'est le même épisode (et pas terminé). */
 fun playWithResume(ctx: Context, meta: WatchMeta) {
-    val prog = Profiles.progressFor(meta.pageUrl)
-    val seek = if (prog != null && !prog.completed && prog.meta.episode == meta.episode && prog.meta.lang == meta.lang) prog.position else 0.0
-    PlayerActivity.startWatch(ctx, meta, seek)
+    PlayerActivity.startWatch(ctx, meta, resumeSeekFor(meta))
 }
 
 /**
@@ -31,15 +38,18 @@ fun playWithResume(ctx: Context, meta: WatchMeta) {
  * Si l'épisode était terminé → épisode suivant, même serveur.
  * Retourne false s'il faut plutôt ouvrir la fiche.
  */
-suspend fun resumeProgress(ctx: Context, p: Progress): Boolean {
-    if (!p.completed) { PlayerActivity.startWatch(ctx, p.meta, p.position); return true }
+suspend fun resumeProgress(
+    ctx: Context, p: Progress,
+    launch: suspend (WatchMeta, Double) -> Unit = { m, seek -> PlayerActivity.startWatch(ctx, m, seek) },
+): Boolean {
+    if (!p.completed) { launch(p.meta, p.position); return true }
     val d = runCatching { Repository.detail(p.meta.pageUrl) }.getOrNull() ?: return false
     val g = d.langs.firstOrNull { it.lang == p.meta.lang } ?: d.langs.firstOrNull() ?: return false
     val idx = p.meta.episodeIndex + 1
     val next = g.episodes.getOrNull(idx) ?: return false
     val plIdx = p.meta.playerIndex.takeIf { it in next.players.indices } ?: 0
     val pl = next.players.getOrNull(plIdx) ?: return false
-    PlayerActivity.startWatch(ctx, buildMeta(d, g, idx, next, plIdx, pl, null), 0.0)
+    launch(buildMeta(d, g, idx, next, plIdx, pl, null), 0.0)
     return true
 }
 

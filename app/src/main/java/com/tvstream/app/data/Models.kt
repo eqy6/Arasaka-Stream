@@ -48,6 +48,8 @@ data class Detail(
     val players: List<Player>,
     val langs: List<LangGroup>,
     val seasons: List<NavLink>,
+    val quality: String? = null,
+    val version: String? = null,
 )
 
 class ChallengeException(msg: String) : Exception(msg)

@@ -38,7 +38,7 @@ import com.tvstream.app.ui.Entry
 import com.tvstream.app.ui.components.tvTextField
 import com.tvstream.app.ui.theme.TvColors
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import androidx.compose.ui.focus.onFocusChanged
 
 @Composable
 fun SearchScreen(entry: Entry) {
@@ -56,16 +56,18 @@ fun SearchScreen(entry: Entry) {
         if (tv && entry.focusKey == null) runCatching { fieldFocus.requestFocus() }
     }
 
-    // résultats "instantanés" : recherche après 700 ms sans frappe
-    LaunchedEffect(query) {
-        if (query == entry.cache["q"]) return@LaunchedEffect
-        if (query.trim().length < 2) { results = emptyList(); status = null; return@LaunchedEffect }
-        delay(700)
+    // recherche seulement quand on valide (touche Rechercher / OK du clavier, ou en quittant le champ) :
+    // plus de recherche à chaque lettre (ça faisait ramer la frappe)
+    var submitted by rememberSaveable { mutableStateOf((entry.cache["q"] as? String).orEmpty()) }
+    fun submit() { submitted = query.trim() }
+    LaunchedEffect(submitted) {
+        if (submitted == entry.cache["q"]) return@LaunchedEffect
+        if (submitted.length < 2) { results = emptyList(); status = if (submitted.isEmpty()) null else "Tape au moins 2 lettres"; return@LaunchedEffect }
         status = "Recherche…"
         try {
-            val r = Repository.search(query).items
-            results = r; entry.cache["q"] = query; entry.cache["r"] = r
-            status = if (r.isEmpty()) "Aucun résultat pour « $query »" else null
+            val r = Repository.search(submitted).items
+            results = r; entry.cache["q"] = submitted; entry.cache["r"] = r
+            status = if (r.isEmpty()) "Aucun résultat pour « $submitted »" else null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -87,14 +89,15 @@ fun SearchScreen(entry: Entry) {
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    placeholder = { Text(if (tv) "OK pour écrire : titre d'un film, d'une série…" else "Film, série, animé…", maxLines = 1) },
+                    placeholder = { Text(if (tv) "OK pour écrire, puis Rechercher sur le clavier" else "Film, série, animé… puis Rechercher", maxLines = 1) },
                     leadingIcon = if (tv) null else ({ Text("🔍") }),
                     trailingIcon = if (tv || query.isEmpty()) null else ({
-                        Text("✕", color = TvColors.TextDim, modifier = Modifier.clickable { query = ""; results = emptyList(); status = null }.padding(12.dp))
+                        Text("✕", color = TvColors.TextDim, modifier = Modifier.clickable { query = ""; submitted = ""; results = emptyList(); status = null }.padding(12.dp))
                     }),
                     shape = if (tv) OutlinedTextFieldDefaults.shape else RoundedCornerShape(28.dp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
                     keyboardActions = KeyboardActions(onSearch = {
+                        submit()
                         keyboard?.hide()
                         focus.moveFocus(FocusDirection.Down)
                     }),
@@ -106,7 +109,9 @@ fun SearchScreen(entry: Entry) {
                         unfocusedContainerColor = if (tv) Color.Transparent else Color(0x14FFFFFF),
                     ),
                     textStyle = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.fillMaxWidth(if (tv) 0.7f else 1f).focusRequester(fieldFocus).tvTextField(focus, keyboard),
+                    modifier = Modifier.fillMaxWidth(if (tv) 0.7f else 1f).focusRequester(fieldFocus)
+                        .onFocusChanged { if (!it.isFocused && query.trim() != submitted) submit() }
+                        .tvTextField(focus, keyboard),
                 )
                 status?.let {
                     Spacer(Modifier.height(10.dp))
@@ -117,7 +122,7 @@ fun SearchScreen(entry: Entry) {
                     Spacer(Modifier.height(48.dp))
                     Text("🎬  📺  🐉", style = MaterialTheme.typography.headlineMedium)
                     Spacer(Modifier.height(10.dp))
-                    Text("Tape au moins 2 lettres : les résultats\ndes deux sites s'affichent tout seuls.",
+                    Text("Tape le titre puis Rechercher :\nles résultats des deux sites s'affichent.",
                         color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 }
             }

@@ -16,6 +16,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import com.tvstream.app.data.Prefs
 import com.tvstream.app.ui.screens.BrowseScreen
 import com.tvstream.app.ui.screens.DetailScreen
@@ -60,12 +63,14 @@ private fun AppRoot() {
             android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_LONG).show()
         }
     }
+    com.tvstream.app.ui.components.UpdateCheckOnLaunch()
     BackHandler(enabled = nav.stack.size > 1) {
         val gone = nav.current
         if (nav.pop()) holder.removeState(gone.id.toString())
     }
 
     val isTv = remember { isTvDevice(ctx) }
+    val contentFr = remember { androidx.compose.ui.focus.FocusRequester() }
     val tvTab = if (isTv) com.tvstream.app.ui.components.tvTabOf(nav) else -1
     CompositionLocalProvider(LocalNav provides nav, LocalIsTv provides isTv, LocalDims provides if (isTv) TvDims else PhoneDims,
         LocalTopInset provides if (tvTab >= 0) com.tvstream.app.ui.components.TV_TOPBAR_H else 0.dp) {
@@ -76,7 +81,9 @@ private fun AppRoot() {
             if (padTop) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
                 0f to TvColors.Accent.copy(alpha = 0.13f), 0.45f to TvColors.Accent.copy(alpha = 0.02f), 1f to androidx.compose.ui.graphics.Color.Transparent)))
             key(entry.id) {
-              Box(if (padTop) Modifier.fillMaxSize().padding(top = com.tvstream.app.ui.components.TV_TOPBAR_H) else Modifier.fillMaxSize()) {
+              Box((if (padTop) Modifier.fillMaxSize().padding(top = com.tvstream.app.ui.components.TV_TOPBAR_H) else Modifier.fillMaxSize())
+                  // TV : flèche bas depuis la barre d'onglets → retour dans la page, sur l'élément quitté
+                  .then(if (tvTab >= 0) Modifier.focusRequester(contentFr).focusRestorer().focusGroup() else Modifier)) {
                 holder.SaveableStateProvider(entry.id.toString()) {
                     when (val s = entry.screen) {
                         Screen.Home -> HomeScreen(entry)
@@ -89,12 +96,13 @@ private fun AppRoot() {
                         Screen.Animes -> com.tvstream.app.ui.screens.AnimeScreen(entry)
                         Screen.WatchList -> com.tvstream.app.ui.screens.WatchListScreen(entry)
                         is Screen.EditProfile -> EditProfileScreen(s)
+                        Screen.Remote -> com.tvstream.app.ui.screens.RemoteScreen()
                     }
                 }
               }
             }
             // TV : barre d'onglets en haut (style PS4) sur les écrans principaux
-            if (tvTab >= 0) com.tvstream.app.ui.components.TvTopBar(nav, tvTab, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
+            if (tvTab >= 0) com.tvstream.app.ui.components.TvTopBar(nav, tvTab, Modifier.align(androidx.compose.ui.Alignment.TopCenter), contentFr)
             // Téléphone : barre de navigation « liquid glass » en bas, sur les écrans principaux
             if (!isTv) {
                 val tabScreens = listOf(Screen.Home, Screen.Search, Screen.Animes, Screen.WatchList, Screen.Settings)
@@ -121,6 +129,8 @@ private fun AppRoot() {
                     )
                 }
             }
+            // mise à jour disponible (GitHub) : fenêtre par-dessus tout
+            com.tvstream.app.ui.components.UpdateDialog()
         }
     }
 }

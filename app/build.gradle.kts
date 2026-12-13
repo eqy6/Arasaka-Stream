@@ -13,8 +13,10 @@ android {
         applicationId = "com.tvstream.app"
         minSdk = 28          // Android 9 : box opérateurs + Google TV
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
+        // dépôt GitHub (public) dont les releases servent aux mises à jour automatiques
+        buildConfigField("String", "UPDATE_REPO", "\"eqy6/arasaka\"")
     }
 
     // Deux APK : TV (télécommande, menu à gauche) et téléphone (tactile, barre en bas)

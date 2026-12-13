@@ -484,6 +484,9 @@ object SiteParser {
             val value = m.groupValues[2].trim().trimStart(':').trim()
             if (value.isNotEmpty() && label !in info) info[label] = value
         }
+        // qualité (« HDLight », « 1080p »…) et version (« TrueFrench », « VOSTFR »…) de la fiche
+        val quality = info.entries.firstOrNull { it.key.lowercase().startsWith("qualit") }?.value?.take(30)
+        val version = info.entries.firstOrNull { it.key.lowercase().let { k -> k.startsWith("version") || k.startsWith("langue") } }?.value?.take(30)
         val badges = linkedSetOf<String>()
         doc.select("[class*=badge], [class*=label], [class*=qual], [class*=lang], [class*=tag]").forEach { e ->
             val t = clean(e.text())
@@ -560,7 +563,7 @@ object SiteParser {
                 info = info.entries.filterNot { it.key.lowercase().startsWith("genre") }.map { it.key to it.value }.take(6),
                 players = if (isFilm) eps.first().players else emptyList(),
                 langs = if (isFilm) emptyList() else listOf(LangGroup(lang, eps)),
-                seasons = seasons,
+                seasons = seasons, quality = quality, version = version,
             )
         }
 
@@ -568,7 +571,7 @@ object SiteParser {
             url = url, title = title, poster = poster, badges = badges.toList().take(4), year = year,
             duration = duration, genres = genres, synopsis = synopsis,
             info = info.entries.filterNot { it.key.lowercase().startsWith("genre") }.map { it.key to it.value }.take(6),
-            players = dedupPlayers, langs = langs, seasons = seasons,
+            players = dedupPlayers, langs = langs, seasons = seasons, quality = quality, version = version,
         )
     }
 

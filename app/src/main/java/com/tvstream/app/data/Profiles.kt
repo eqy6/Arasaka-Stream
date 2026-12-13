@@ -157,6 +157,18 @@ object Profiles {
         bump()
     }
 
+    /**
+     * Lecteur changé sur un titre commencé : la reprise utilisera désormais ce lecteur
+     * (avant, « Reprendre » / « à finir » relançaient l'ancien tant que le nouveau n'avait rien enregistré).
+     */
+    fun switchProgressPlayer(meta: WatchMeta) {
+        val o = readProgress()
+        val e = o.optJSONObject(meta.pageUrl) ?: return
+        e.put("meta", metaToJson(meta)).put("at", System.currentTimeMillis())
+        sp.edit().putString(progKey(), o.toString()).apply()
+        bump()
+    }
+
     // ------------------------------------------------------------ liste perso (« La liste de <nom> »)
     data class ListItem(val url: String, val title: String, val poster: String?, val addedAt: Long)
 

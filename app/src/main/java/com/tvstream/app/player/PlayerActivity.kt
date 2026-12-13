@@ -62,10 +62,14 @@ class PlayerActivity : Activity() {
         private const val EXTRA_SEEK = "seek"
         private const val EXTRA_PL_FIRST = "plFirst"
 
+        /** Lecteur affiché en ce moment (commandes reçues du téléphone). */
+        @Volatile var current: java.lang.ref.WeakReference<PlayerActivity>? = null
+
         /** Lecture suivie (profil) : reprise, progression, déjà vu. */
         fun startWatch(ctx: Context, meta: WatchMeta, seek: Double = 0.0) {
             val direct = meta.playerUrl?.takeIf { meta.playerClick == null }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java).apply {
+                if (ctx !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 if (direct != null) {
                     putExtra(EXTRA_URL, direct); putExtra(EXTRA_REFERER, meta.pageUrl); putExtra(EXTRA_MODE, MODE_FRAME)
                 } else {
@@ -138,6 +142,7 @@ class PlayerActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         startUrl = intent.getStringExtra(EXTRA_URL) ?: return finish()
+        current = java.lang.ref.WeakReference(this)
         mode = intent.getIntExtra(EXTRA_MODE, MODE_VIDEO)
         pageUrl = startUrl
         val referer = intent.getStringExtra(EXTRA_REFERER)
@@ -233,6 +238,7 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             android.util.Log.i("TVStream", "VIDEO_OK mode=$mode")
             videoDetected = true
+            recordOutcome(true)
             ui.post {
                 if (playing) { cursor.shown = false; js("theater", 1) }
                 overlay.visibility = View.GONE
@@ -249,6 +255,7 @@ class PlayerActivity : Activity() {
         fun onProgress(pos: Double, dur: Double) {
             if (dur <= 0 || dur.isNaN() || dur.isInfinite()) return
             if (mode == MODE_PAGE) return
+            if (pos != prevPos) { prevPos = pos; lastMoveAt = SystemClock.elapsedRealtime() }
             lastPos = pos; lastDur = dur
             ui.post { maybeSave(false) }
         }
@@ -285,6 +292,7 @@ class PlayerActivity : Activity() {
             // confirmation : toujours aucune vidéo 4 s plus tard → vraiment mort
             ui.postDelayed({
                 if (videoDetected) { deadLink = false; return@postDelayed }
+                recordOutcome(false)
                 toast("Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur")
                 ui.postDelayed({ if (!videoDetected) finish() }, 3500)
             }, 4000)
@@ -505,6 +513,7 @@ class PlayerActivity : Activity() {
             mode = MODE_WEB
             overlay.visibility = View.GONE
             cursor.shown = isTv
+            recordOutcome(false)
             toast(if (isTv) "Lecteur non trouvé automatiquement : utilise le curseur" else "Lecteur non trouvé automatiquement : touche-le sur la page")
             return
         }
@@ -523,11 +532,22 @@ class PlayerActivity : Activity() {
     }
 
     private var deadLink = false
+    private var outcomeDone = false
+
+    /** Fiabilité de l'hébergeur (★ « recommandé » sur les fiches) : une mesure par lecture. */
+    private fun recordOutcome(ok: Boolean) {
+        val m = meta ?: return
+        synchronized(this) { if (outcomeDone) return; outcomeDone = true }
+        val key = com.tvstream.app.data.PlayerStats.keyOf(m.playerName, m.playerUrl)
+        if (ok) com.tvstream.app.data.PlayerStats.success(key, SystemClock.elapsedRealtime() - loadStartedAt)
+        else com.tvstream.app.data.PlayerStats.failure(key)
+    }
     private var clockWarned = false
 
     /** Le plein écran n'a pas pris : on rend la page du site telle quelle, avec le curseur. */
     private fun fallbackToWeb() {
         android.util.Log.i("TVStream", "FALLBACK_WEB")
+        recordOutcome(false)
         mode = MODE_WEB
         overlay.visibility = View.GONE
         js("theater", 0)
@@ -637,7 +657,25 @@ class PlayerActivity : Activity() {
     override fun onPause() { maybeSave(true); super.onPause(); web.onPause() }
     override fun onResume() { super.onResume(); web.onResume() }
 
+    /** Commande venue du téléphone (Caster). */
+    fun remote(cmd: String, value: Int) {
+        when (cmd) {
+            "stop" -> { maybeSave(true); finish() }
+            "play_" -> js("play")
+            else -> js(cmd, value)
+        }
+    }
+
+    @Volatile private var lastMoveAt = 0L
+    @Volatile private var prevPos = -1.0
+
+    fun remoteStatus(): JSONObject = JSONObject().put("active", true).put("title", meta?.title ?: title?.toString())
+        .put("episode", meta?.episode).put("player", meta?.playerName)
+        .put("pos", lastPos).put("dur", lastDur).put("video", videoDetected)
+        .put("playing", SystemClock.elapsedRealtime() - lastMoveAt < 4500)
+
     override fun onDestroy() {
+        if (current?.get() === this) current = null
         ui.removeCallbacksAndMessages(null)
         (web.parent as? ViewGroup)?.removeView(web)
         web.stopLoading()

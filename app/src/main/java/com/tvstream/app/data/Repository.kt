@@ -3,6 +3,8 @@ package com.tvstream.app.data
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 
@@ -19,7 +21,29 @@ object Repository {
         (cache.get(key) as? T) ?: block().also { cache.put(key, it) }
     }
 
-    suspend fun home(): HomeData {
+    private val homeLock = kotlinx.coroutines.sync.Mutex()
+    private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Prépare l'accueil en arrière-plan dès l'écran des profils (choix / création) : page d'accueil,
+     * fiches du bandeau « À la une » et affiches des premières rangées → l'accueil s'affiche tout de suite.
+     */
+    fun prefetchHome(ctx: android.content.Context) {
+        if (Prefs.baseUrl.isEmpty()) return
+        val app = ctx.applicationContext
+        prefetchScope.launch {
+            val h = runCatching { home() }.getOrNull() ?: return@launch
+            val loader = coil.Coil.imageLoader(app)
+            h.sections.take(5).flatMap { it.items.take(12) }.mapNotNull { it.poster }.distinct().forEach { url ->
+                loader.enqueue(coil.request.ImageRequest.Builder(app).data(url).build())
+            }
+            h.sections.firstOrNull { s -> s.items.count { it.poster != null } >= 3 }?.items?.take(3)?.forEach { runCatching { detail(it.url) } }
+        }
+    }
+
+    suspend fun home(): HomeData = homeLock.withLock { homeUnlocked() }
+
+    private suspend fun homeUnlocked(): HomeData {
         val base = requireBase()
         return cached("home|$base") {
             val (final, html) = Http.get(base)

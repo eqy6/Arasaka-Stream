@@ -1,0 +1,188 @@
+package com.tvstream.app.data
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+
+/**
+ * « Caster » du téléphone vers la TV sur le même réseau Wi-Fi.
+ * La TV (app ouverte) écoute sur PORT et s'annonce en mDNS (_arasaka._tcp) ; le téléphone la trouve,
+ * lui envoie la lecture (fiche, épisode, lecteur, minute) puis les commandes (pause, ±10 s…).
+ * Protocole : une ligne JSON par requête, une ligne JSON en réponse.
+ */
+object Cast {
+    const val PORT = 8742
+    private const val SERVICE_TYPE = "_arasaka._tcp."
+    private val main = Handler(Looper.getMainLooper())
+
+    // ================================================================ TV : serveur
+    /** Actions côté TV (branchées par PlayerActivity / l'app). */
+    interface TvHandler {
+        fun play(meta: WatchMeta, seek: Double)
+        fun command(cmd: String, value: Int)
+        fun status(): JSONObject
+    }
+    @Volatile var tvHandler: TvHandler? = null
+    private var server: ServerSocket? = null
+
+    fun startServer(ctx: Context) {
+        if (server != null) return
+        Thread({
+            try {
+                val ss = ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(PORT)) }
+                server = ss
+                main.post { register(ctx) }
+                while (!ss.isClosed) {
+                    val s = runCatching { ss.accept() }.getOrNull() ?: continue
+                    Thread({ serve(s) }, "cast-client").start()
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("TVStream", "CAST serveur : $e"); server = null
+            }
+        }, "cast-server").apply { isDaemon = true }.start()
+    }
+
+    private fun serve(s: Socket) = s.use {
+        runCatching {
+            s.soTimeout = 5000
+            val line = s.getInputStream().bufferedReader().readLine() ?: return@runCatching
+            val req = JSONObject(line)
+            val h = tvHandler
+            val resp = when (req.optString("cmd")) {
+                "hello" -> JSONObject().put("ok", true).put("name", deviceName()).put("version", com.tvstream.app.BuildConfig.VERSION_NAME)
+                "play" -> {
+                    val meta = Profiles.metaFromJson(req.getJSONObject("meta"))
+                    if (!(meta.pageUrl.startsWith("http://") || meta.pageUrl.startsWith("https://"))) JSONObject().put("ok", false)
+                    else { main.post { h?.play(meta, req.optDouble("seek", 0.0)) }; JSONObject().put("ok", h != null) }
+                }
+                "status" -> h?.status() ?: JSONObject().put("active", false)
+                "toggle", "play_", "pause", "seek", "seekTo", "stop" -> {
+                    main.post { h?.command(req.optString("cmd"), req.optInt("value")) }; JSONObject().put("ok", true)
+                }
+                else -> JSONObject().put("ok", false)
+            }
+            s.getOutputStream().write((resp.toString() + "\n").toByteArray())
+            s.getOutputStream().flush()
+        }
+    }
+
+    /** Adresse IPv4 locale de l'appareil (affichée sur la TV pour l'ajout manuel). */
+    fun localIp(): String? = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }.filterIsInstance<java.net.Inet4Address>()
+            .firstOrNull { it.isSiteLocalAddress }?.hostAddress
+    }.getOrNull()
+
+    private fun deviceName(): String = (android.os.Build.MODEL ?: "TV").let { "Arasaka · $it" }
+
+    private fun register(ctx: Context) {
+        runCatching {
+            val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
+            val info = NsdServiceInfo().apply { serviceName = deviceName(); serviceType = SERVICE_TYPE; port = PORT }
+            nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(i: NsdServiceInfo) { android.util.Log.i("TVStream", "CAST annoncé : ${i.serviceName}") }
+                override fun onRegistrationFailed(i: NsdServiceInfo, e: Int) { android.util.Log.w("TVStream", "CAST annonce échouée $e") }
+                override fun onServiceUnregistered(i: NsdServiceInfo) {}
+                override fun onUnregistrationFailed(i: NsdServiceInfo, e: Int) {}
+            })
+        }
+    }
+
+    // ================================================================ Téléphone : client
+    data class Device(val name: String, val host: String, val port: Int = PORT)
+
+    val devices = mutableStateListOf<Device>()
+    /** TV choisie : tant qu'elle est définie, « ▶ Lecteur » envoie la lecture sur la TV. */
+    var target by mutableStateOf<Device?>(null)
+    private var discovering: NsdManager.DiscoveryListener? = null
+
+    fun startDiscovery(ctx: Context) {
+        if (discovering != null) return
+        val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
+        // TV ajoutée à la main (adresse IP) : gardée entre les lancements
+        Prefs.castManualHost?.let { h -> if (devices.none { it.host == h }) devices += Device("TV ($h)", h) }
+        val resolveQueue = ArrayDeque<NsdServiceInfo>()
+        var resolving = false
+        fun next() {
+            if (resolving) return
+            val info = resolveQueue.removeFirstOrNull() ?: return
+            resolving = true
+            @Suppress("DEPRECATION")
+            nsd.resolveService(info, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(i: NsdServiceInfo, e: Int) { main.post { resolving = false; next() } }
+                override fun onServiceResolved(i: NsdServiceInfo) {
+                    @Suppress("DEPRECATION") val host = i.host?.hostAddress
+                    main.post {
+                        if (host != null && devices.none { it.host == host }) devices += Device(i.serviceName, host, i.port)
+                        resolving = false; next()
+                    }
+                }
+            })
+        }
+        val l = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(t: String) {}
+            override fun onDiscoveryStopped(t: String) {}
+            override fun onStartDiscoveryFailed(t: String, e: Int) { discovering = null }
+            override fun onStopDiscoveryFailed(t: String, e: Int) {}
+            override fun onServiceFound(i: NsdServiceInfo) { main.post { resolveQueue += i; next() } }
+            override fun onServiceLost(i: NsdServiceInfo) {
+                main.post { devices.removeAll { it.name == i.serviceName && it.host != Prefs.castManualHost } }
+            }
+        }
+        discovering = l
+        runCatching { nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { discovering = null }
+    }
+
+    fun stopDiscovery(ctx: Context) {
+        val l = discovering ?: return
+        discovering = null
+        runCatching { (ctx.getSystemService(Context.NSD_SERVICE) as NsdManager).stopServiceDiscovery(l) }
+    }
+
+    /** Envoie une requête à la TV ; null si injoignable. */
+    suspend fun send(dev: Device, req: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
+        runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(dev.host, dev.port), 3000)
+                s.soTimeout = 4000
+                s.getOutputStream().write((req.toString() + "\n").toByteArray()); s.getOutputStream().flush()
+                s.getInputStream().bufferedReader().readLine()?.let { JSONObject(it) }
+            }
+        }.getOrNull()
+    }
+
+    /** Lance la lecture sur la TV choisie. */
+    suspend fun play(meta: WatchMeta, seek: Double): Boolean {
+        val dev = target ?: return false
+        val r = send(dev, JSONObject().put("cmd", "play").put("meta", Profiles.metaToJson(meta)).put("seek", seek))
+        return r?.optBoolean("ok") == true
+    }
+
+    suspend fun command(cmd: String, value: Int = 0): JSONObject? {
+        val dev = target ?: return null
+        return send(dev, JSONObject().put("cmd", cmd).put("value", value))
+    }
+
+    /** Ajoute une TV par son adresse IP (si la découverte automatique ne marche pas sur la box). */
+    suspend fun addManual(host: String): Device? {
+        val h = host.trim()
+        if (h.isEmpty()) return null
+        val hello = send(Device(h, h), JSONObject().put("cmd", "hello")) ?: return null
+        val d = Device(hello.optString("name", "TV ($h)"), h)
+        Prefs.castManualHost = h
+        withContext(Dispatchers.Main) { devices.removeAll { it.host == h }; devices += d }
+        return d
+    }
+}

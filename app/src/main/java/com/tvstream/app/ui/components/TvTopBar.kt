@@ -70,7 +70,7 @@ fun tvTabOf(nav: Navigator): Int {
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier) {
+fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, content: FocusRequester? = null) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val selectedFr = remember { FocusRequester() }
@@ -125,6 +125,7 @@ fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier) {
                 Box(
                     Modifier.clip(RoundedCornerShape(50))
                         .then(if (on) Modifier.focusRequester(selectedFr) else Modifier)
+                        .focusProperties { if (content != null) down = content }
                         .onFocusChanged { focused = it.isFocused }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { open(i) }
                         .background(bg)
@@ -141,6 +142,7 @@ fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier) {
         var pf by remember { mutableStateOf(false) }
         Row(
             Modifier.clip(RoundedCornerShape(14.dp))
+                .focusProperties { if (content != null) down = content }
                 .onFocusChanged { pf = it.isFocused }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { nav.resetTo(Screen.Profiles) }
                 .background(if (pf) Color.White else Color.Transparent)

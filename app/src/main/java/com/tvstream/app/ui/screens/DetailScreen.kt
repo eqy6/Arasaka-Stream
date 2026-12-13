@@ -34,6 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.style.TextAlign
@@ -142,17 +148,30 @@ private fun DetailContent(entry: Entry, d: Detail) {
         if (focusPlayersTick > 0 && players.isNotEmpty()) runCatching { firstPlayerFocus.requestFocus() }
     }
 
-    fun play(i: Int, p: Player) {
-        val episodePage = episode?.pageUrl?.takeIf { episode.players.isEmpty() }
-        playWithResume(ctx, buildMeta(d, lang, epIdx, episode, i, p, episodePage))
+    val isTvUi = com.tvstream.app.ui.LocalIsTv.current
+    /** Téléphone relié à une TV (Caster) : la lecture part sur la TV et le téléphone devient la télécommande. */
+    suspend fun castOrPlay(meta: com.tvstream.app.data.WatchMeta, seek: Double) {
+        if (!isTvUi && com.tvstream.app.data.Cast.target != null) {
+            if (com.tvstream.app.data.Cast.play(meta, seek)) nav.push(com.tvstream.app.ui.Screen.Remote)
+            else android.widget.Toast.makeText(ctx, "TV injoignable : ouvre Arasaka sur la TV (même Wi-Fi).", android.widget.Toast.LENGTH_LONG).show()
+        } else com.tvstream.app.player.PlayerActivity.startWatch(ctx, meta, seek)
     }
 
+    fun play(i: Int, p: Player) {
+        val episodePage = episode?.pageUrl?.takeIf { episode.players.isEmpty() }
+        val meta = buildMeta(d, lang, epIdx, episode, i, p, episodePage)
+        val seek = com.tvstream.app.ui.resumeSeekFor(meta)
+        scope.launch { castOrPlay(meta, seek) }
+    }
+
+    // lecteur le plus fiable sur cet appareil (vidéo qui démarre, et vite), d'après les lectures passées
+    val bestPlayer = remember(players) { com.tvstream.app.data.PlayerStats.bestIndex(players.map { it.name to it.url }) }
     val filmSeen = d.langs.isEmpty() && Profiles.isFilmSeen(d.url)
     val initialTarget = when {
         entry.focusKey != null -> null
         prog != null -> "resume"
         d.langs.isNotEmpty() -> if (epIdx >= 0) "ep|$epIdx" else "ep|0"
-        players.isNotEmpty() -> "player|0"
+        players.isNotEmpty() -> "player|${bestPlayer.coerceAtLeast(0)}"
         else -> "web"
     }
     fun wantsFocus(key: String) = entry.focusKey == key || initialTarget == key
@@ -169,7 +188,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                         else -> "▶  Reprendre à ${fmtTime(prog.position)}"
                     } + (prog.meta.playerName?.let { "  ·  $it" } ?: "")
                     Row(Modifier.padding(rowPadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Chip(label, { scope.launch { resumeProgress(ctx, prog) } },
+                        Chip(label, { scope.launch { resumeProgress(ctx, prog) { m, seek -> castOrPlay(m, seek) } } },
                             requestInitialFocus = wantsFocus("resume"), onFocused = { entry.focusKey = "resume" })
                         Chip("Retirer", { Profiles.removeProgress(d.url) })
                     }
@@ -214,6 +233,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     when {
                         epLoading -> "Lecteurs · chargement…"
                         d.langs.isNotEmpty() && episode == null -> "Lecteurs (choisis un épisode)"
+                        bestPlayer >= 0 -> "Lecteurs · ★ le plus fiable chez toi"
                         else -> "Lecteurs"
                     }
                 )
@@ -225,7 +245,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                         itemsIndexed(players, key = { i, p -> "$i|${p.url ?: p.click?.selector}" }) { i, p ->
                             val key = "player|$i"
                             Chip(
-                                "▶  ${p.name}", { play(i, p) },
+                                "▶  ${p.name}" + if (i == bestPlayer) "  ★" else "", { play(i, p) },
                                 focusRequester = if (i == 0) firstPlayerFocus else null,
                                 requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key },
                             )
@@ -297,8 +317,22 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 if (d.genres.isNotEmpty()) Text(d.genres.joinToString(" / "), color = TvColors.Accent, style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
             }
+            QualityRow(d, Modifier.fillMaxWidth().padding(top = 10.dp), center = true)
+            // Caster : envoyer la lecture sur la TV (même Wi-Fi)
+            var picker by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                val t = com.tvstream.app.data.Cast.target
+                Chip(if (t == null) "📺  Regarder sur la TV" else "📺  Sur la TV ✓", { picker = true },
+                    selected = t != null, padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp))
+                if (t != null) Chip("🎮  Télécommande", { nav.push(com.tvstream.app.ui.Screen.Remote) },
+                    padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp))
+            }
+            if (picker) androidx.compose.ui.window.Dialog(onDismissRequest = { picker = false },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                CastPicker { picker = false }
+            }
             d.synopsis?.let {
-                Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge, maxLines = 7, overflow = TextOverflow.Ellipsis,
+                Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp))
             }
             d.info.take(4).forEach { (k, value) ->
@@ -320,9 +354,33 @@ private fun DetailContent(entry: Entry, d: Detail) {
     }
     Box(Modifier.fillMaxSize()) {
         d.poster?.let { Backdrop(it) }
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 40.dp)) {
+        val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
+        val headerFr = remember { androidx.compose.ui.focus.FocusRequester() }
+        val upScope = rememberCoroutineScope()
+        Column(Modifier.fillMaxSize()
+            // ▲ sur la première rangée de boutons : rien au-dessus de sélectionnable → on remonte voir toute la fiche
+            .onPreviewKeyEvent { e ->
+                if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || e.key != androidx.compose.ui.input.key.Key.DirectionUp) return@onPreviewKeyEvent false
+                if (focusMgr.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)) return@onPreviewKeyEvent true
+                upScope.launch { scroll.animateScrollTo(0) }
+                runCatching { headerFr.requestFocus() }
+                true
+            }
+            .verticalScroll(scroll).padding(bottom = 40.dp)) {
             // ---- En-tête : affiche à gauche, infos à droite (comme la PS4)
-            Row(Modifier.padding(start = 40.dp, end = 40.dp, top = 34.dp)) {
+            // l'en-tête peut prendre le focus : flèche haut depuis les boutons → on remonte voir toute la fiche
+            var headerFocused by remember { mutableStateOf(false) }
+            val headerScope = rememberCoroutineScope()
+            Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 22.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (headerFocused) Color.White.copy(alpha = 0.06f) else Color.Transparent)
+                .focusRequester(headerFr)
+                .onFocusChanged { f ->
+                    headerFocused = f.isFocused
+                    if (f.isFocused) headerScope.launch { scroll.animateScrollTo(0) }
+                }
+                .focusable()
+                .padding(12.dp)) {
                 AsyncImage(
                     d.poster, d.title, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(190.dp).height(285.dp).shadow(24.dp, RoundedCornerShape(14.dp))
@@ -343,8 +401,9 @@ private fun DetailContent(entry: Entry, d: Detail) {
                         Text(d.genres.joinToString("  ·  "), color = TvColors.TextDim, style = MaterialTheme.typography.titleMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     }
+                    QualityRow(d, Modifier.padding(top = 10.dp))
                     d.synopsis?.let {
-                        Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.95f))
                     }
                     Spacer(Modifier.height(8.dp))
@@ -363,6 +422,22 @@ private fun DetailContent(entry: Entry, d: Detail) {
 }
 
 private val rowPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp)
+
+/** Qualité de la vidéo (« HDLight », « 1080p »…) et version (« TrueFrench », « VOSTFR »…) lues sur la fiche. */
+@Composable
+private fun QualityRow(d: com.tvstream.app.data.Detail, modifier: Modifier = Modifier, center: Boolean = false) {
+    val pills = listOfNotNull(d.quality?.let { "Qualité · $it" }, d.version?.let { "Version · $it" })
+    if (pills.isEmpty()) return
+    Row(modifier, horizontalArrangement = if (center) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp)) {
+        pills.forEachIndexed { i, p ->
+            Text(p, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                color = if (i == 0) Color(0xFF93C5FD) else TvColors.Text,
+                modifier = Modifier.clip(RoundedCornerShape(50))
+                    .background(if (i == 0) Color(0x293B82F6) else Color.White.copy(alpha = 0.10f))
+                    .padding(horizontal = 12.dp, vertical = 5.dp))
+        }
+    }
+}
 
 @Composable
 private fun RowTitle(t: String) {

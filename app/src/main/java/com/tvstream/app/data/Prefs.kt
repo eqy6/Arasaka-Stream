@@ -73,6 +73,11 @@ object Prefs {
         get() = sp.getBoolean("desktop_ua", false)
         set(v) = sp.edit().putBoolean("desktop_ua", v).apply()
 
+    /** Adresse IP d'une TV ajoutée à la main pour « Caster ». */
+    var castManualHost: String?
+        get() = sp.getString("cast_manual_host", null)
+        set(v) = sp.edit().putString("cast_manual_host", v).apply()
+
     fun bump() { version++ }
 
     fun cachedPoster(url: String): String? = sp.getString("poster|$url", null)

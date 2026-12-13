@@ -59,10 +59,14 @@ fun ProfilesScreen(entry: Entry) {
     @Suppress("UNUSED_VARIABLE") val v = Profiles.version
     val profiles = Profiles.list()
     var manage by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // l'accueil se prépare pendant qu'on choisit son profil
+    LaunchedEffect(Unit) { com.tvstream.app.data.Repository.prefetchHome(ctx) }
 
     fun open(p: Profile) {
         if (manage) { nav.push(Screen.EditProfile(p.id)); return }
         Profiles.select(p)
+        com.tvstream.app.data.Repository.prefetchHome(ctx)
         nav.resetTo(Screen.Home)
         if (Prefs.baseUrl.isEmpty() && !Prefs.autoDomain) nav.push(Screen.Settings)
     }
@@ -119,6 +123,7 @@ fun EditProfileScreen(screen: Screen.EditProfile) {
     val nav = LocalNav.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val existing = remember { Profiles.list().firstOrNull { it.id == screen.id } }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var avatar by remember { mutableIntStateOf(existing?.avatar ?: (Profiles.list().size % Profiles.AVATAR_COUNT)) }
@@ -128,7 +133,7 @@ fun EditProfileScreen(screen: Screen.EditProfile) {
 
     fun save() {
         if (existing != null) Profiles.update(existing.copy(name = name.trim().ifEmpty { existing.name }, avatar = avatar, lang = lang))
-        else Profiles.create(name, avatar, lang)
+        else { Profiles.create(name, avatar, lang); com.tvstream.app.data.Repository.prefetchHome(ctx) }
         nav.pop()
     }
 

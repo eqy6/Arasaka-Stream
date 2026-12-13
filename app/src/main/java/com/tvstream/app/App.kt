@@ -12,13 +12,31 @@ class App : Application(), ImageLoaderFactory {
         super.onCreate()
         Prefs.init(this)
         com.tvstream.app.data.Profiles.init(this)
+        com.tvstream.app.data.PlayerStats.init(this)
         com.tvstream.app.data.WebSearch.appContext = this
         Http.init(this)
         AdBlocker.init(this)
+        if (BuildConfig.IS_TV) startCastReceiver()
         // build debug uniquement : inspection des WebView via chrome://inspect
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             android.webkit.WebView.setWebContentsDebuggingEnabled(true)
         }
+    }
+
+    /** TV : reçoit les lectures « castées » depuis l'app du téléphone (même Wi-Fi). */
+    private fun startCastReceiver() {
+        val app = this
+        com.tvstream.app.data.Cast.tvHandler = object : com.tvstream.app.data.Cast.TvHandler {
+            override fun play(meta: com.tvstream.app.data.WatchMeta, seek: Double) {
+                com.tvstream.app.player.PlayerActivity.current?.get()?.finish()
+                android.widget.Toast.makeText(app, "📱 Lecture envoyée par le téléphone : ${meta.title}", android.widget.Toast.LENGTH_SHORT).show()
+                com.tvstream.app.player.PlayerActivity.startWatch(app, meta, seek)
+            }
+            override fun command(cmd: String, value: Int) { com.tvstream.app.player.PlayerActivity.current?.get()?.remote(cmd, value) }
+            override fun status(): org.json.JSONObject =
+                com.tvstream.app.player.PlayerActivity.current?.get()?.remoteStatus() ?: org.json.JSONObject().put("active", false)
+        }
+        com.tvstream.app.data.Cast.startServer(this)
     }
 
     override fun newImageLoader(): ImageLoader =

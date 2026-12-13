@@ -23,6 +23,8 @@ sealed interface Screen {
     data object WatchList : Screen
     data object Animes : Screen
     data class EditProfile(val id: String?) : Screen
+    /** Téléphone : télécommande de la TV (Caster). */
+    data object Remote : Screen
 }
 
 /** Entrée de pile : garde les données chargées et la clé du dernier élément focalisé. */

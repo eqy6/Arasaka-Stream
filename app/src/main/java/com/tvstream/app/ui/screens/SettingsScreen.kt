@@ -213,8 +213,20 @@ fun SettingsScreen() {
                 if (target.isNotEmpty()) PlayerActivity.start(ctx, target, null, PlayerActivity.MODE_WEB)
             })
             Chip("Vider le cache", { Repository.clearCache(); status = "Cache vidé." })
+            Chip("Mises à jour (v${com.tvstream.app.BuildConfig.VERSION_NAME})", {
+                status = "Recherche d'une mise à jour…"
+                scope.launch {
+                    status = com.tvstream.app.ui.components.UpdateState.check(manual = true)
+                }
+            })
         }
         status?.let { Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge) }
+        if (com.tvstream.app.BuildConfig.IS_TV) {
+            Spacer(Modifier.height(12.dp))
+            Text("📱 Caster depuis le téléphone : ouvre une fiche sur l'app du téléphone → « Regarder sur la TV ». " +
+                "Si cette TV n'apparaît pas, ajoute-la avec son adresse : ${com.tvstream.app.data.Cast.localIp() ?: "inconnue (pas de réseau ?)"}",
+                color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(fw))
+        }
 
         Spacer(Modifier.height(12.dp))
         Text(

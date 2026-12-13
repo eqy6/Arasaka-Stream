@@ -104,7 +104,6 @@ internal fun PhoneHomeContent(entry: Entry, home: HomeData) {
             }
         }
         item(key = "resume") { ResumeRow(entry) }
-        item(key = "list") { WatchListRow(entry) }
         itemsIndexed(home.sections, key = { i, s -> "psec$i|${s.title}" }) { si, section ->
             SectionRow(entry, si, section)
         }
