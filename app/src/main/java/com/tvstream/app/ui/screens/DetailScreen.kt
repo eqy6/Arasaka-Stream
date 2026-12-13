@@ -322,10 +322,13 @@ private fun DetailContent(entry: Entry, d: Detail) {
             var picker by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
                 val t = com.tvstream.app.data.Cast.target
-                Chip(if (t == null) "📺  Regarder sur la TV" else "📺  Sur la TV ✓", { picker = true },
+                Chip(if (t == null) "📺  Regarder sur la TV" else "📺  TV ✓", { picker = true },
                     selected = t != null, padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp))
                 if (t != null) Chip("🎮  Télécommande", { nav.push(com.tvstream.app.ui.Screen.Remote) },
                     padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp))
+                // se déconnecter : les lecteurs repartent sur le téléphone
+                if (t != null) Chip("✕", { com.tvstream.app.data.Cast.disconnect() },
+                    padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp))
             }
             if (picker) androidx.compose.ui.window.Dialog(onDismissRequest = { picker = false },
                 properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {

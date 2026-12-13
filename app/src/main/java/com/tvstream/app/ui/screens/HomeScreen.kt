@@ -133,7 +133,7 @@ private fun HomeContent(entry: Entry, home: HomeData) {
                         modifier = Modifier.padding(horizontal = 40.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 40.dp, vertical = 20.dp)) {
                         itemsIndexed(home.extraLinks.take(6), key = { _, l -> "x|" + l.url }) { _, l ->
-                            Chip(l.title, { nav.push(Screen.Browse(l.title, l.url)) }, onFocused = { entry.focusKey = "x|" + l.url },
+                            Chip(l.title, { nav.push(Screen.Browse(l.title, l.url)) }, onFocused = { entry.focusKey = "x|" + l.url; Repository.prefetchPage(l.url) },
                                 requestInitialFocus = entry.focusKey == "x|" + l.url)
                         }
                         item(key = "web") {
@@ -164,7 +164,10 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
     // défile en continu (les boutons agissent toujours sur le titre affiché)
     LaunchedEffect(items) {
         while (true) {
-            kotlinx.coroutines.delay(9_000)
+            // fiche du titre suivant préparée pendant l'affichage du titre courant → infos tout de suite
+            kotlinx.coroutines.delay(5_000)
+            runCatching { Repository.detail(items[(idx + 1) % items.size].url) }
+            kotlinx.coroutines.delay(4_000)
             idx = (idx + 1) % items.size
         }
     }
@@ -297,7 +300,7 @@ internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: Stri
                 item(key = "more") {
                     val key = "s$si|more"
                     Chip("Voir tout ›", { nav.push(Screen.Browse(section.title, more)) },
-                        Modifier.padding(top = 80.dp), onFocused = { entry.focusKey = key },
+                        Modifier.padding(top = 80.dp), onFocused = { entry.focusKey = key; Repository.prefetchPage(more) },
                         requestInitialFocus = entry.focusKey == key)
                 }
             }

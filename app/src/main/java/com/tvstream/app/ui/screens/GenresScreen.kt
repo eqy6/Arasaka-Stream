@@ -46,7 +46,7 @@ fun GenresScreen(entry: Entry, screen: Screen.Genres) {
                 g.title, { nav.push(Screen.Browse(g.title, g.url)) }, Modifier.fillMaxWidth(), fill = true,
                 padding = if (tv) PaddingValues(horizontal = 20.dp, vertical = 10.dp) else PaddingValues(horizontal = 8.dp, vertical = 11.dp),
                 requestInitialFocus = entry.focusKey == key || (entry.focusKey == null && i == 0),
-                onFocused = { entry.focusKey = key },
+                onFocused = { entry.focusKey = key; com.tvstream.app.data.Repository.prefetchPage(g.url) },
             )
         }
     }

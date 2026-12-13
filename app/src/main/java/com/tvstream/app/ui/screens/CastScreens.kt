@@ -76,10 +76,13 @@ fun CastPicker(onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(if (on) "✓" else "📺", color = Color.White, modifier = Modifier.padding(end = 12.dp))
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(d.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
-                        Text(d.host, color = TvColors.TextDim, style = MaterialTheme.typography.bodySmall)
+                        Text(if (on) "${d.host} · connectée" else d.host, color = TvColors.TextDim, style = MaterialTheme.typography.bodySmall)
                     }
+                    // supprimer cette TV de la liste
+                    Text("✕", color = TvColors.TextDim, fontSize = 18.sp,
+                        modifier = Modifier.clip(CircleShape).clickable { Cast.forget(d) }.padding(horizontal = 12.dp, vertical = 6.dp))
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -100,7 +103,7 @@ fun CastPicker(onClose: () -> Unit) {
             msg?.let { Text(it, color = TvColors.Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (Cast.target != null) Chip("📱 Regarder ici", { Cast.target = null; onClose() })
+                if (Cast.target != null) Chip("📱  Se déconnecter", { Cast.disconnect(); onClose() })
                 Chip("Fermer", onClose)
             }
         }
@@ -158,23 +161,32 @@ fun RemoteScreen() {
             }
         }
         Spacer(Modifier.height(40.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundBtn("−30", 56) { send("seek", -30) }
-            RoundBtn("−10", 56) { send("seek", -10) }
-            RoundBtn(if (st?.optBoolean("playing") == true) "❚❚" else "▶", 78, accent = true) { send("toggle") }
-            RoundBtn("+10", 56) { send("seek", 10) }
-            RoundBtn("+30", 56) { send("seek", 30) }
+        // boutons à la taille de l'écran : les 5 tiennent toujours sur la ligne, centrés
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = 8.dp
+            val small = ((maxWidth - gap * 4) / 5.4f).coerceAtMost(60.dp)
+            val big = small * 1.4f
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                RoundBtn("−30", small) { send("seek", -30) }
+                RoundBtn("−10", small) { send("seek", -10) }
+                RoundBtn(if (st?.optBoolean("playing") == true) "❚❚" else "▶", big, accent = true) { send("toggle") }
+                RoundBtn("+10", small) { send("seek", 10) }
+                RoundBtn("+30", small) { send("seek", 30) }
+            }
         }
         Spacer(Modifier.height(30.dp))
         Chip("⏹  Arrêter la vidéo sur la TV", { send("stop") })
+        Spacer(Modifier.height(12.dp))
+        Chip("📱  Se déconnecter de la TV", { Cast.disconnect(); nav.pop() })
     }
 }
 
 @Composable
-private fun RoundBtn(label: String, size: Int, accent: Boolean = false, onClick: () -> Unit) {
+private fun RoundBtn(label: String, size: androidx.compose.ui.unit.Dp, accent: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier.size(size.dp).clip(CircleShape).background(if (accent) TvColors.Accent else Color.White.copy(alpha = 0.10f))
+        Modifier.size(size).clip(CircleShape).background(if (accent) TvColors.Accent else Color.White.copy(alpha = 0.10f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Color.White, fontSize = if (accent) 26.sp else 16.sp, fontWeight = FontWeight.Bold) }
+    ) { Text(label, color = Color.White, fontSize = if (accent) 26.sp else 15.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold) }
 }

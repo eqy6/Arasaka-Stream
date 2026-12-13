@@ -175,6 +175,16 @@ object Cast {
         return send(dev, JSONObject().put("cmd", cmd).put("value", value))
     }
 
+    /** Se déconnecter : les lectures repartent sur le téléphone. */
+    fun disconnect() { target = null }
+
+    /** Retire une TV de la liste (et l'oublie si elle avait été ajoutée par son adresse IP). */
+    fun forget(dev: Device) {
+        if (target?.host == dev.host) target = null
+        if (Prefs.castManualHost == dev.host) Prefs.castManualHost = null
+        devices.removeAll { it.host == dev.host }
+    }
+
     /** Ajoute une TV par son adresse IP (si la découverte automatique ne marche pas sur la box). */
     suspend fun addManual(host: String): Device? {
         val h = host.trim()

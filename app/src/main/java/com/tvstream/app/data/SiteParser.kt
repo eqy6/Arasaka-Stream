@@ -11,6 +11,31 @@ import java.net.URI
  * "Titre - Saison X Ep YY" + drapeaux, "Lecteur N", blocs "VOSTFR"/"VF" d'"Episode N".
  */
 object SiteParser {
+    /**
+     * Sélecteurs CSS compilés une seule fois : jsoup les réanalysait à chaque appel
+     * (des milliers de fois par page → plusieurs secondes sur une TV).
+     */
+    private val evaluators = java.util.concurrent.ConcurrentHashMap<String, org.jsoup.select.Evaluator>()
+    /**
+     * absUrl rapide : jsoup passe chaque adresse dans une expression régulière, très lente sur Android
+     * (des milliers d'appels par page). Cas courants traités directement, le reste confié à jsoup.
+     */
+    private val baseUris = java.util.concurrent.ConcurrentHashMap<String, java.net.URI>()
+    private fun org.jsoup.nodes.Node.abs(attr: String): String {
+        val raw = attr(attr).trim()
+        if (raw.isEmpty()) return ""
+        if (raw.startsWith("https://") || raw.startsWith("http://")) return if (raw.any { it < ' ' }) absUrl(attr) else raw
+        if (raw.startsWith("javascript:") || raw.startsWith("data:") || raw.startsWith("mailto:")) return absUrl(attr)
+        val base = baseUri()
+        if (base.isEmpty() || raw.startsWith("?") || raw.any { it < ' ' || it == ' ' || it == '\\' || it.code > 126 }) return absUrl(attr)
+        return runCatching {
+            val b = baseUris.getOrPut(base) { java.net.URI(base).let { u -> if (u.rawPath.isNullOrEmpty()) java.net.URI("$base/") else u } }
+            b.resolve(if (raw.startsWith("//")) b.scheme + ":" + raw else raw).toString()
+        }.getOrElse { absUrl(attr) }
+    }
+
+    private fun Q(css: String): org.jsoup.select.Evaluator = evaluators.getOrPut(css) { org.jsoup.select.QueryParser.parse(css) }
+
 
     private val EP_TEXT = Regex("""(?i)\b(saison\s*\d+|ep\.?\s*\d+|[ée]pisode\s*\d+|s\d{1,2}\s*e\d{1,3})""")
     private val EPISODE_ITEM = Regex("""(?i)^\s*(?:[ée]pisode|ep\.?|e)\s*0*(\d{1,4})\b.*$""")
@@ -46,12 +71,30 @@ object SiteParser {
 
     private fun clean(s: String?) = s?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
 
+    private val POSTER_TAG = Regex("""<img\b[^>]*\bid\s*=\s*["']posterimg["'][^>]*>""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Affiche d'une fiche lue directement dans le HTML (balise <img id="posterimg">), sans analyser
+     * toute la page : pour les tuiles des listes texte de l'accueil. null → analyse complète.
+     */
+    fun quickPoster(html: String, url: String): String? {
+        val tag = POSTER_TAG.find(html)?.value ?: return null
+        for (a in IMG_ATTRS) {
+            if (a == "srcset" || a == "data-srcset") continue
+            val raw = Regex("""\b${Regex.escape(a)}\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(tag)
+                ?.groupValues?.get(1)?.trim()?.replace("&amp;", "&") ?: continue
+            if (raw.isEmpty() || raw.startsWith("data:") || raw.contains("blank.gif") || raw.contains("spacer")) continue
+            return runCatching { URI(url).resolve(raw).toString() }.getOrNull()
+        }
+        return null
+    }
+
     private fun imageOf(el: Element): String? {
         for (a in IMG_ATTRS) {
             val raw = el.attr(a).trim()
             if (raw.isEmpty() || raw.startsWith("data:")) continue
             val first = raw.split(",").first().trim().split(" ").first()
-            val abs = el.absUrl(a).takeIf { it.isNotEmpty() && a != "srcset" && a != "data-srcset" }
+            val abs = el.abs(a).takeIf { it.isNotEmpty() && a != "srcset" && a != "data-srcset" }
                 ?: runCatching { URI(el.baseUri()).resolve(first).toString() }.getOrNull()
             if (abs != null && !abs.contains("blank.gif") && !abs.contains("spacer")) return abs
         }
@@ -92,14 +135,14 @@ object SiteParser {
     private data class Card(val root: Element, val item: MediaItem)
 
     private fun buildCard(root: Element, link: Element, base: String): MediaItem? {
-        val url = link.absUrl("href").substringBefore('#')
+        val url = link.abs("href").substringBefore('#')
         if (url.isEmpty() || !isInternal(url, base) || NON_CONTENT_HREF.containsMatchIn(url)) return null
         if (url.trimEnd('/') == base.trimEnd('/')) return null
 
-        val img = root.selectFirst("img")
-        val poster = img?.let { imageOf(it) } ?: root.select("[style*=background]").firstNotNullOfOrNull { bgImageOf(it) }
+        val img = root.selectFirst(Q("img"))
+        val poster = img?.let { imageOf(it) } ?: root.select(Q("[style*=background]")).firstNotNullOfOrNull { bgImageOf(it) }
 
-        val titleEl = root.select("[class*=title], [class*=name], h2, h3, h4, h5, strong").firstOrNull {
+        val titleEl = root.select(Q("[class*=title], [class*=name], h2, h3, h4, h5, strong")).firstOrNull {
             clean(it.text()).length in 2..150 && !BADGE_TEXT.matches(clean(it.text()))
         }
         var title = clean(titleEl?.text())
@@ -114,8 +157,8 @@ object SiteParser {
         if (title.isEmpty()) return null
 
         val badges = linkedSetOf<String>()
-        root.select(FLAG_SEL).forEach { im -> if (im !== img) langFromImg(im)?.let { badges += it } }
-        root.select("span, div, i, b, em, small").forEach { e ->
+        root.select(Q(FLAG_SEL)).forEach { im -> if (im !== img) langFromImg(im)?.let { badges += it } }
+        root.select(Q("span, div, i, b, em, small")).forEach { e ->
             if (e.children().isEmpty()) {
                 val t = clean(e.text())
                 if (t.length <= 12 && BADGE_TEXT.matches(t)) badges += t.replace("FRENCH", "VF").replace("French", "VF")
@@ -126,7 +169,7 @@ object SiteParser {
         if (Regex("\\bfrench\\b|\\bvf\\b").containsMatchIn(lowerAll)) badges += "VF"
 
         // sous-titre : lignes secondaires (titre original, "Saison 2 French", "Episode 06")
-        val subs = root.select("span, div, p, small, a").mapNotNull { e ->
+        val subs = root.select(Q("span, div, p, small, a")).mapNotNull { e ->
             if (e.children().any { it.tagName() != "br" }) return@mapNotNull null
             clean(e.text()).takeIf {
                 it.isNotEmpty() && !title.contains(it, true) && !it.contains(title, true) && it.length <= 60 && !BADGE_TEXT.matches(it)
@@ -141,7 +184,7 @@ object SiteParser {
         val out = ArrayList<Card>()
 
         // 1) Cartes avec image
-        val imgs = doc.select("img, [style*=background-image]")
+        val imgs = doc.select(Q("img, [style*=background-image]"))
         for (img in imgs) {
             if (isChrome(img)) continue
             if (img.tagName() == "img") {
@@ -152,19 +195,23 @@ object SiteParser {
                 ) continue // drapeau, pas une affiche
             }
             var root: Element? = img
-            var link: Element? = img.closest("a[href]")
+            var link: Element? = img.closest(Q("a[href]"))
             var depth = 0
             while (link == null && root != null && depth < 4) {
                 root = root.parent()
-                link = root?.selectFirst("a[href]")
+                link = root?.selectFirst(Q("a[href]"))
                 depth++
             }
             if (link == null) continue
             val cardRoot = when {
-                depth == 0 -> link.parents().firstOrNull { p ->
-                    p.select("a[href]").map { it.absUrl("href") }.distinct().size <= 2 &&
-                        p.select("img").size <= 3 && clean(p.text()).length < 300
-                }?.takeIf { it.tagName() != "body" } ?: link
+                // bloc parent du lien s'il ne contient qu'une carte. Les conditions ne font que croître en
+                // remontant (plus de liens, d'images, de texte) : seul le parent direct peut convenir.
+                // (avant : tous les ancêtres, avec résolution de chaque lien → très lent sur Android)
+                depth == 0 -> link.parent()?.takeIf { p ->
+                    p.tagName() != "body" && p.select(Q("img")).size <= 3 &&
+                        p.select(Q("a[href]")).map { it.attr("href").substringBefore('#') }.distinct().size <= 2 &&
+                        clean(p.text()).length < 300
+                } ?: link
                 else -> root!!
             }
             if (!seen.add(cardRoot)) continue
@@ -172,16 +219,17 @@ object SiteParser {
         }
 
         // 2) Listes texte "Titre - Saison X Ep YY" (derniers épisodes, saisons complètes)
-        for (a in doc.select("a[href]")) {
+        val roots = out.mapTo(HashSet()) { it.root }
+        for (a in doc.select(Q("a[href]"))) {
             if (isChrome(a)) continue
-            if (out.any { it.root === a || a.parents().contains(it.root) }) continue
+            if (a in roots || a.parents().any { it in roots }) continue
             val t = clean(a.text())
             if (t.length !in 4..160 || !EP_TEXT.containsMatchIn(t)) continue
-            val root = a.parent()?.takeIf { it.select("a[href]").size == 1 && it.tagName() != "body" } ?: a
+            val root = a.parent()?.takeIf { it.select(Q("a[href]")).size == 1 && it.tagName() != "body" } ?: a
             if (!seen.add(root)) continue
-            val url = a.absUrl("href").substringBefore('#')
+            val url = a.abs("href").substringBefore('#')
             if (!isInternal(url, base) || NON_CONTENT_HREF.containsMatchIn(url)) continue
-            val badges = root.select(FLAG_SEL).mapNotNull { langFromImg(it) }.distinct()
+            val badges = root.select(Q(FLAG_SEL)).mapNotNull { langFromImg(it) }.distinct()
             out += Card(root, MediaItem(url, t, null, badges))
         }
         return out
@@ -192,7 +240,7 @@ object SiteParser {
     private var cardRoots: Set<Element> = emptySet()
 
     private fun isCardish(el: Element): Boolean =
-        el in cardRoots || el.parents().any { it in cardRoots } || el.select("*").any { it in cardRoots }
+        el in cardRoots || el.parents().any { it in cardRoots } || el.select(Q("*")).any { it in cardRoots }
 
     private fun headingFor(container: Element, stopAt: Element?): Pair<String, String?>? {
         var cur: Element? = container
@@ -217,20 +265,20 @@ object SiteParser {
     private fun headingText(el: Element): String? {
         if (isCardish(el)) return null
         val h = if (el.tagName().matches(Regex("h[1-5]"))) el
-        else el.selectFirst("h1, h2, h3, h4, h5, [class*=title], [class*=head], [class*=titre]")
+        else el.selectFirst(Q("h1, h2, h3, h4, h5, [class*=title], [class*=head], [class*=titre]"))
             ?: return null
-        if (el.select("img").isNotEmpty() || h.select("img").isNotEmpty()) return null
+        if (el.select(Q("img")).isNotEmpty() || h.select(Q("img")).isNotEmpty()) return null
         val t = clean(h.ownText().ifBlank { h.text() })
             .replace(Regex("(?i)voir la suite.*|voir tout.*|tout voir.*"), "").trim().trimEnd(':').trim()
         return t.takeIf { it.length in 3..80 }
     }
 
     private fun moreLink(el: Element): String? =
-        el.select("a[href]").firstOrNull {
+        el.select(Q("a[href]")).firstOrNull {
             Regex("(?i)voir la suite|voir tout|tout voir|voir plus|plus|»|more").containsMatchIn(clean(it.text()))
-        }?.absUrl("href")
+        }?.abs("href")
             // titre lui-même cliquable (<span class="title-b"><a href="/serie-en-streaming/">…</a></span>)
-            ?: el.select("a[href]").singleOrNull()?.absUrl("href")?.takeIf { it.isNotEmpty() && !it.endsWith(".html") }
+            ?: el.select(Q("a[href]")).singleOrNull()?.abs("href")?.takeIf { it.isNotEmpty() && !it.endsWith(".html") }
 
     fun parseHome(html: String, url: String): HomeData {
         val doc = parse(html, url)
@@ -256,7 +304,7 @@ object SiteParser {
             }
             else -> emptyList()
         }
-        return PageData(clean(doc.selectFirst("h1")?.text()).ifEmpty { null }, items, null)
+        return PageData(clean(doc.selectFirst(Q("h1"))?.text()).ifEmpty { null }, items, null)
     }
 
     private fun sectionsOf(doc: Document, url: String, minItems: Int = 3): List<Section> {
@@ -301,8 +349,8 @@ object SiteParser {
     private fun homeMenus(doc: Document, url: String, sections: List<Section>): HomeData {
 
         // menus
-        val links = doc.select("a[href]").mapNotNull { a ->
-            val t = clean(a.text()); val u = a.absUrl("href")
+        val links = doc.select(Q("a[href]")).mapNotNull { a ->
+            val t = clean(a.text()); val u = a.abs("href")
             if (t.length in 2..40 && isInternal(u, url)) NavLink(t, u) else null
         }
         fun find(rx: Regex, hrefRx: Regex) =
@@ -312,16 +360,16 @@ object SiteParser {
         val series = find(Regex("(?i)^(les\\s+)?s[ée]ries?(\\s*-?\\s*tv)?(\\s+streaming)?$"), Regex("(?i)/s[ée]ries?/?$"))
         val animes = find(Regex("(?i)^(les\\s+)?(animes?|mangas?)(\\s+streaming)?$"), Regex("(?i)/animes?/?$|/mangas?/?$"))
 
-        val genreBlock = doc.select("*").firstOrNull { el ->
+        val genreBlock = doc.select(Q("*")).firstOrNull { el ->
             Regex("""(?i)par genre|^\s*genres?\s*$""").containsMatchIn(el.ownText()) && el.ownText().length < 40
         }
         val genreLinks = LinkedHashMap<String, NavLink>()
         links.filter { Regex("(?i)/genres?/|/categor|xfsearch/genre").containsMatchIn(it.url) }
             .forEach { genreLinks.putIfAbsent(it.url, it) }
         genreBlock?.let { gb ->
-            val container = gb.parent()?.takeIf { it.select("a[href]").size in 4..80 } ?: gb.parent()?.parent()
-            container?.select("a[href]")?.forEach { a ->
-                val t = clean(a.text()); val u = a.absUrl("href")
+            val container = gb.parent()?.takeIf { it.select(Q("a[href]")).size in 4..80 } ?: gb.parent()?.parent()
+            container?.select(Q("a[href]"))?.forEach { a ->
+                val t = clean(a.text()); val u = a.abs("href")
                 if (t.length in 3..30 && isInternal(u, url)) genreLinks.putIfAbsent(u, NavLink(t, u))
             }
         }
@@ -348,17 +396,17 @@ object SiteParser {
             .filterNot { it.title in globalTitles || it.title == "Suggestions" }
             .maxByOrNull { it.items.size + (if (Regex("(?i)^voir |streaming").containsMatchIn(it.title)) 1000 else 0) }
         val items = (main?.items ?: collectCards(doc, url).map { it.item }).distinctBy { it.url }
-        val title = clean(doc.selectFirst("h1")?.text()).ifEmpty { null }
+        val title = clean(doc.selectFirst(Q("h1"))?.text()).ifEmpty { null }
         return PageData(title, items, nextPage(doc, url))
     }
 
     private fun nextPage(doc: Document, url: String): String? {
-        doc.selectFirst("a[rel=next], link[rel=next]")?.absUrl("href")?.takeIf { it.isNotEmpty() }?.let { return it }
-        val pag = doc.select("[class*=navigation] a, [class*=pagination] a, [class*=pages] a, [class*=pagi] a, [class*=nav] a")
+        doc.selectFirst(Q("a[rel=next], link[rel=next]"))?.abs("href")?.takeIf { it.isNotEmpty() }?.let { return it }
+        val pag = doc.select(Q("[class*=navigation] a, [class*=pagination] a, [class*=pages] a, [class*=pagi] a, [class*=nav] a"))
         pag.firstOrNull { Regex("(?i)^(suivant|next|»|›|>)\\s*$|suivant|next").containsMatchIn(clean(it.text())) }
-            ?.absUrl("href")?.takeIf { it.isNotEmpty() }?.let { return it }
+            ?.abs("href")?.takeIf { it.isNotEmpty() }?.let { return it }
         val cur = Regex("/page/(\\d+)").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-        pag.firstOrNull { clean(it.text()) == (cur + 1).toString() }?.absUrl("href")?.let { return it }
+        pag.firstOrNull { clean(it.text()) == (cur + 1).toString() }?.abs("href")?.let { return it }
         return null
     }
 
@@ -376,7 +424,7 @@ object SiteParser {
             val raw = el.attr(a).trim()
             if (raw.isEmpty() || raw.startsWith("#") || raw.startsWith("javascript")) continue
             if (a == "value" && !raw.contains("//")) continue
-            val abs = el.absUrl(a).ifEmpty { if (raw.startsWith("//")) "https:$raw" else raw }
+            val abs = el.abs(a).ifEmpty { if (raw.startsWith("//")) "https:$raw" else raw }
             if (abs.startsWith("http")) return abs
         }
         val onclick = el.attr("onclick")
@@ -394,7 +442,7 @@ object SiteParser {
         if (id.isEmpty() || !Regex("^[A-Za-z_][\\w-]*$").matches(id)) return null
         val bad = el.parents().toHashSet().apply { add(el) }
         return doc.getElementById(id)?.takeIf { it !in bad }
-            ?: doc.select("[data-id=\"$id\"], [name=\"$id\"], .$id").firstOrNull { it !in bad }
+            ?: doc.select(Q("[data-id=\"$id\"], [name=\"$id\"], .$id")).firstOrNull { it !in bad }
     }
 
     private fun labelOf(el: Element): String =
@@ -402,19 +450,29 @@ object SiteParser {
 
     private fun <T : Element> innermost(list: List<T>): List<T> {
         val set = list.toHashSet()
-        return list.filter { el -> el.select("*").none { d -> d !== el && d in set } }
+        return list.filter { el -> el.select(Q("*")).none { d -> d !== el && d in set } }
     }
 
     /** Cible cliquable dans la vraie page (lecteurs chiffrés, ex. data-v + playSafe()). */
     private fun clickTarget(el: Element, doc: Document): ClickTarget {
         val text = clean(el.text())
-        val same = doc.getElementsByTag(el.tagName()).filter { clean(it.text()) == text }
-        return ClickTarget(runCatching { el.cssSelector() }.getOrDefault(""), el.tagName(), text, same.indexOf(el).coerceAtLeast(0))
+        // textes des éléments de même balise calculés une seule fois par page (avant : à chaque lecteur / épisode)
+        val all = synchronized(tagTexts) {
+            tagTexts.getOrPut(doc) { HashMap() }.getOrPut(el.tagName()) { doc.getElementsByTag(el.tagName()).map { it to clean(it.text()) } }
+        }
+        var index = 0
+        for ((e, t) in all) {
+            if (e === el) break
+            if (t == text) index++
+        }
+        if (all.none { it.first === el }) index = 0
+        return ClickTarget(runCatching { el.cssSelector() }.getOrDefault(""), el.tagName(), text, index)
     }
+    private val tagTexts = java.util.WeakHashMap<Document, HashMap<String, List<Pair<Element, String>>>>()
 
     /** Nom d'hébergeur encodé (ex. data-n="Vm9l" → "Voe"). */
     private fun hostLabel(el: Element): String? {
-        val raw = el.attr("data-n").ifEmpty { el.selectFirst("[data-n]")?.attr("data-n").orEmpty() }
+        val raw = el.attr("data-n").ifEmpty { el.selectFirst(Q("[data-n]"))?.attr("data-n").orEmpty() }
             .ifEmpty { el.parent()?.attr("data-n").orEmpty() }
         if (raw.isEmpty()) return null
         return runCatching { String(java.util.Base64.getDecoder().decode(raw)) }.getOrNull()
@@ -423,21 +481,21 @@ object SiteParser {
 
     private fun externalUrlNear(el: Element, doc: Document, pageUrl: String): String? {
         val u = urlFrom(el)
-            ?: el.select("*").firstNotNullOfOrNull { urlFrom(it) }
-            ?: el.parent()?.let { p -> if (p.select("a,button,li,span").size <= 3) urlFrom(p) else null }
-            ?: targetOf(el, doc)?.let { t -> t.selectFirst("iframe")?.let { urlFrom(it) } ?: urlFrom(t) }
+            ?: el.select(Q("*")).firstNotNullOfOrNull { urlFrom(it) }
+            ?: el.parent()?.let { p -> if (p.select(Q("a,button,li,span")).size <= 3) urlFrom(p) else null }
+            ?: targetOf(el, doc)?.let { t -> t.selectFirst(Q("iframe"))?.let { urlFrom(it) } ?: urlFrom(t) }
         return u?.takeIf { !isInternal(it, pageUrl) || it.contains("/embed") || it.contains("/e/") }
     }
 
     private fun playersIn(container: Element, doc: Document, pageUrl: String, exclude: Set<Element> = emptySet()): List<Player> {
         val raw = ArrayList<Player>()
-        val labelled = innermost(container.select("a, button, li, span, div, option").filter { PLAYER_TEXT.matches(labelOf(it)) })
+        val labelled = innermost(container.select(Q("a, button, li, span, div, option")).filter { PLAYER_TEXT.matches(labelOf(it)) })
             .filter { el -> el.parents().none { it in exclude } }
         for (el in labelled) {
             val host = hostLabel(el)
             raw += Player(labelOf(el), externalUrlNear(el, doc, pageUrl), clickTarget(el, doc), host)
         }
-        container.select("iframe").forEach { f ->
+        container.select(Q("iframe")).forEach { f ->
             if (f.parents().any { it in exclude }) return@forEach
             val src = urlFrom(f) ?: return@forEach
             if (com.tvstream.app.adblock.AdBlocker.isBlockedHost(host(src)) || src.contains("facebook") || src.contains("youtube.com/embed")) return@forEach
@@ -453,28 +511,28 @@ object SiteParser {
 
     fun parseDetail(html: String, url: String): Detail {
         val doc = parse(html, url)
-        val title = clean(doc.selectFirst("h1")?.text()).ifEmpty {
-            clean(doc.selectFirst("meta[property=og:title]")?.attr("content")).substringBefore(" - ")
+        val title = clean(doc.selectFirst(Q("h1"))?.text()).ifEmpty {
+            clean(doc.selectFirst(Q("meta[property=og:title]"))?.attr("content")).substringBefore(" - ")
         }.ifEmpty { "Sans titre" }
 
-        val poster = doc.select("#posterimg, [itemprop=thumbnailUrl], .mov-img img, [class*=poster] img, [class*=cover] img, [class*=affiche] img, [class*=fposter] img, [class*=thumb] img, [itemprop=image]")
+        val poster = doc.select(Q("#posterimg, [itemprop=thumbnailUrl], .mov-img img, [class*=poster] img, [class*=cover] img, [class*=affiche] img, [class*=fposter] img, [class*=thumb] img, [itemprop=image]"))
             .firstNotNullOfOrNull { imageOf(it) }
-            ?: doc.selectFirst("meta[property=og:image]")?.absUrl("content")?.ifEmpty { null }
+            ?: doc.selectFirst(Q("meta[property=og:image]"))?.abs("content")?.ifEmpty { null }
 
         // synopsis
         val synopsis = listOf(
             "[itemprop=description]", "[class*=synop], [class*=syn-text]",
             "[class*=full-text], [class*=fdesc], [class*=story], [class*=resume]", "[class*=desc]",
         ).asSequence()
-            .flatMap { sel -> doc.select(sel).asSequence() }
-            .filter { it.tagName() != "meta" && it.select("li, [class*=label]").isEmpty() }
+            .flatMap { sel -> doc.select(Q(sel)).asSequence() }
+            .filter { it.tagName() != "meta" && it.select(Q("li, [class*=label]")).isEmpty() }
             .map { clean(it.text()).replace(Regex("(?i)^synopsis\\s*:?\\s*"), "").replace(Regex("(?i)lire la suite.*$"), "").trim() }
             .firstOrNull { it.length > 60 }
-            ?: clean(doc.selectFirst("meta[name=description], meta[property=og:description]")?.attr("content")).ifEmpty { null }
+            ?: clean(doc.selectFirst(Q("meta[name=description], meta[property=og:description]"))?.attr("content")).ifEmpty { null }
 
         // infos "Label : valeur"
         val info = LinkedHashMap<String, String>()
-        doc.select("li, p, div, tr, span").forEach { el ->
+        doc.select(Q("li, p, div, tr, span")).forEach { el ->
             val t = clean(el.text())
             if (t.length > 220) return@forEach
             val m = INFO_LABEL.matchEntire(t) ?: return@forEach
@@ -488,7 +546,7 @@ object SiteParser {
         val quality = info.entries.firstOrNull { it.key.lowercase().startsWith("qualit") }?.value?.take(30)
         val version = info.entries.firstOrNull { it.key.lowercase().let { k -> k.startsWith("version") || k.startsWith("langue") } }?.value?.take(30)
         val badges = linkedSetOf<String>()
-        doc.select("[class*=badge], [class*=label], [class*=qual], [class*=lang], [class*=tag]").forEach { e ->
+        doc.select(Q("[class*=badge], [class*=label], [class*=qual], [class*=lang], [class*=tag]")).forEach { e ->
             val t = clean(e.text())
             if (t.length in 2..20 && !t.contains(":")) {
                 if (Regex("(?i)vostfr|vf|french|hd|4k|multi").containsMatchIn(t)) badges += t
@@ -503,18 +561,18 @@ object SiteParser {
             ?: Regex("(?i)\\b(\\d{1,3}\\s*(mn|min|minutes)|\\dh\\s?\\d{0,2}(min)?)\\b").find(headText)?.value
         val genres = (info.entries.firstOrNull { it.key.lowercase().startsWith("genre") }?.value
             ?.split(Regex("\\s*[/,|]\\s*"))
-            ?: doc.select("[itemprop=genre] a").map { clean(it.text()) }.ifEmpty { null }
-            ?: doc.select("a[href]").filter { Regex("(?i)/genres?/|/categor|xfsearch/genre").containsMatchIn(it.attr("href")) && !isChrome(it) }
+            ?: doc.select(Q("[itemprop=genre] a")).map { clean(it.text()) }.ifEmpty { null }
+            ?: doc.select(Q("a[href]")).filter { Regex("(?i)/genres?/|/categor|xfsearch/genre").containsMatchIn(it.attr("href")) && !isChrome(it) }
                 .map { clean(it.text()) })
             .filter { it.length in 2..30 }.distinct().take(6)
 
         // ---- lecteurs
         // conteneurs cibles des épisodes (rel="ep1vs" → <div class="ep1vs">) : leurs lecteurs appartiennent aux épisodes
-        val episodeTargets = doc.select("[data-rel], [rel], [data-target], [aria-controls], a[href^=#]")
+        val episodeTargets = doc.select(Q("[data-rel], [rel], [data-target], [aria-controls], a[href^=#]"))
             .filter { EPISODE_ITEM.matches(clean(it.text())) }
             .mapNotNull { targetOf(it, doc) }.toHashSet()
         val players = ArrayList(playersIn(doc.body(), doc, url, episodeTargets))
-        doc.select("script").forEach { s ->
+        doc.select(Q("script")).forEach { s ->
             EMBED_IN_SCRIPT.findAll(s.data()).take(10).forEach { m ->
                 players += Player("Lecteur ${players.size + 1}", m.value.trimEnd(';', ',', ')'), null, host(m.value))
             }
@@ -522,13 +580,13 @@ object SiteParser {
         val dedupPlayers = players.distinctBy { it.url ?: it.click?.selector }
 
         // ---- langues & épisodes
-        val epEls = doc.select("a, li, span, div, button, option").filter { el ->
+        val epEls = doc.select(Q("a, li, span, div, button, option")).filter { el ->
             val t = clean(el.ownText()).ifEmpty { if (el.children().size <= 1) clean(el.text()) else "" }
             t.length <= 40 && EPISODE_ITEM.matches(t)
         }.let { all ->
             val set = all.toHashSet()
             // garder l'élément le plus interne (ex. <a> plutôt que <li> parent)
-            all.filter { el -> el.select("*").none { d -> d !== el && d in set } }
+            all.filter { el -> el.select(Q("*")).none { d -> d !== el && d in set } }
         }
 
         val groups = LinkedHashMap<String, MutableList<Episode>>()
@@ -539,7 +597,7 @@ object SiteParser {
             var eps = playersIn(el, doc, url)
             if (eps.isEmpty()) urlFrom(el)?.takeIf { !isInternal(it, url) }?.let { eps = listOf(Player("Lecteur 1", it, null, host(it))) }
             if (eps.isEmpty()) targetOf(el, doc)?.let { eps = playersIn(it, doc, url) }
-            val pageUrl = el.absUrl("href").takeIf { it.isNotEmpty() && isInternal(it, url) && it.substringBefore('#') != url.substringBefore('#') }
+            val pageUrl = el.abs("href").takeIf { it.isNotEmpty() && isInternal(it, url) && it.substringBefore('#') != url.substringBefore('#') }
             val list = groups.getOrPut(lang) { mutableListOf() }
             if (list.none { it.name == t }) list += Episode(t, num, eps, pageUrl, clickTarget(el, doc))
         }
@@ -547,9 +605,9 @@ object SiteParser {
             .sortedBy { if (it.lang == "VOSTFR") 0 else if (it.lang == "VF") 1 else 2 }
 
         // ---- saisons
-        val seasons = doc.select("a[href]").mapNotNull { a ->
+        val seasons = doc.select(Q("a[href]")).mapNotNull { a ->
             val t = clean(a.text())
-            if (SEASON_TEXT.containsMatchIn(t) && t.length < 60 && isInternal(a.absUrl("href"), url) && !isChrome(a)) NavLink(t, a.absUrl("href")) else null
+            if (SEASON_TEXT.containsMatchIn(t) && t.length < 60 && isInternal(a.abs("href"), url) && !isChrome(a)) NavLink(t, a.abs("href")) else null
         }.distinctBy { it.url }.filter { it.url.substringBefore('#') != url.substringBefore('#') }.take(30)
 
         // ---- Format « french-anime » : <div class="eps">1!url1,url2 2!url1,url2…</div> (liens directs)
@@ -588,7 +646,7 @@ object SiteParser {
 
     /** Bloc d'épisodes en clair (french-anime). Retourne (langue, épisodes) ou null. */
     private fun parseEpsBlock(doc: Document, url: String): Pair<String, List<Episode>>? {
-        val raw = doc.select("div.eps").joinToString(" ") { it.wholeText() }.trim()
+        val raw = doc.select(Q("div.eps")).joinToString(" ") { it.wholeText() }.trim()
         if (!Regex("""\d+!https?://""").containsMatchIn(raw)) return null
         val eps = Regex("""(\d+)!(\S+)""").findAll(raw).mapNotNull { m ->
             val n = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null

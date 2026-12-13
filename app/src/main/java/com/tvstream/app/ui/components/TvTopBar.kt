@@ -105,6 +105,17 @@ fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, conte
         }
     }
 
+    // onglet survolé : on prépare déjà son contenu (formulaire de recherche, 1re page Films / Séries)
+    fun prefetchTab(i: Int) {
+        when (i) {
+            1 -> Repository.prewarmSearch()
+            2, 3 -> scope.launch {
+                val home = runCatching { Repository.home() }.getOrNull() ?: return@launch
+                Repository.prefetchPage((if (i == 2) home.films else home.series)?.url)
+            }
+        }
+    }
+
     Row(
         modifier.fillMaxWidth().height(TV_TOPBAR_H)
             .background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.96f), 0.7f to TvColors.Bg.copy(alpha = 0.75f), 1f to Color.Transparent))
@@ -126,7 +137,10 @@ fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, conte
                     Modifier.clip(RoundedCornerShape(50))
                         .then(if (on) Modifier.focusRequester(selectedFr) else Modifier)
                         .focusProperties { if (content != null) down = content }
-                        .onFocusChanged { focused = it.isFocused }
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            if (it.isFocused) prefetchTab(i)
+                        }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { open(i) }
                         .background(bg)
                         .padding(horizontal = 12.dp, vertical = 6.dp),

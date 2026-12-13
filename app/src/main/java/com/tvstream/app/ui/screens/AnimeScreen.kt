@@ -79,7 +79,7 @@ private fun AnimeContent(entry: Entry, home: HomeData) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 24.dp, horizontal = 4.dp)) {
                     itemsIndexed(shortcuts) { i, (label, url) ->
                         val key = "a|sc|$i"
-                        Chip(label, { nav.push(Screen.Browse(label, url)) }, onFocused = { entry.focusKey = key },
+                        Chip(label, { nav.push(Screen.Browse(label, url)) }, onFocused = { entry.focusKey = key; com.tvstream.app.data.Repository.prefetchPage(url) },
                             requestInitialFocus = entry.focusKey == key || (entry.focusKey == null && i == 0))
                     }
                     if (home.genres.isNotEmpty()) item {

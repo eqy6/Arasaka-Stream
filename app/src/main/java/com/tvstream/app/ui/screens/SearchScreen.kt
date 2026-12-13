@@ -52,6 +52,7 @@ fun SearchScreen(entry: Entry) {
 
     val tv = com.tvstream.app.ui.LocalIsTv.current
     LaunchedEffect(Unit) {
+        Repository.prewarmSearch()
         // TV : focus direct sur le champ (télécommande). Téléphone : rien, le clavier s'ouvre quand on touche le champ.
         if (tv && entry.focusKey == null) runCatching { fieldFocus.requestFocus() }
     }

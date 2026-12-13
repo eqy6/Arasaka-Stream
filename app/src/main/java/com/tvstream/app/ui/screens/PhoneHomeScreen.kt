@@ -121,7 +121,11 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
     var idx by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }   // relance le minuteur après un balayage
     LaunchedEffect(items, tick) {
-        while (true) { kotlinx.coroutines.delay(7_000); idx = (idx + 1) % items.size }
+        while (true) {
+            kotlinx.coroutines.delay(4_000)
+            runCatching { Repository.detail(items[(idx + 1) % items.size].url) }   // titre suivant prêt d'avance
+            kotlinx.coroutines.delay(3_000); idx = (idx + 1) % items.size
+        }
     }
     val item = items[idx % items.size]
     val detail by produceState<Detail?>(null, item.url) { value = runCatching { Repository.detail(item.url) }.getOrNull() }

@@ -58,6 +58,7 @@ class PagedState {
                 val fresh = p.items.filter { it.url !in known }
                 items += fresh
                 next = if (fresh.isEmpty() || p.nextPage == url) null else p.nextPage
+                Repository.prefetchPage(next)   // page suivante prête avant d'arriver en bas
             } catch (e: kotlinx.coroutines.CancellationException) {
                 started = false
                 throw e
