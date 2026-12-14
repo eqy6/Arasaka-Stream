@@ -33,6 +33,12 @@ class App : Application(), ImageLoaderFactory {
                 com.tvstream.app.player.PlayerActivity.startWatch(app, meta, seek)
             }
             override fun command(cmd: String, value: Int) { com.tvstream.app.player.PlayerActivity.current?.get()?.remote(cmd, value) }
+            override fun search(query: String) {
+                // la vidéo en cours se ferme : la recherche s'affiche dans l'app
+                com.tvstream.app.player.PlayerActivity.current?.get()?.let { it.remote("stop", 0) }
+                android.widget.Toast.makeText(app, "📱 Recherche envoyée par le téléphone : $query", android.widget.Toast.LENGTH_SHORT).show()
+                com.tvstream.app.data.Cast.incomingSearch = query
+            }
             override fun status(): org.json.JSONObject =
                 com.tvstream.app.player.PlayerActivity.current?.get()?.remoteStatus() ?: org.json.JSONObject().put("active", false)
         }

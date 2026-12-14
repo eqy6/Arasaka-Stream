@@ -143,6 +143,7 @@
     else if (name === 'onDead') window.TvBridge.onDead();
     else if (name === 'onVideoHost') window.TvBridge.onVideoHost(String(a), Number(b) || 0);
     else if (name === 'onFullscreenExit') window.TvBridge.onFullscreenExit();
+    else if (name === 'onEnded') window.TvBridge.onEnded();
   }
   function bridge(name, a, b) {
     try { if (window.TvBridge && window.TvBridge[name]) { callBridge(name, a, b); return; } } catch (e) {}
@@ -161,6 +162,77 @@
   document.addEventListener('pause', function (e) {
     var v = e.target; if (v && v.tagName === 'VIDEO' && v.duration > 0) bridge('onProgress', v.currentTime, v.duration);
   }, true);
+  // fin de la vidéo → épisode suivant (côté app)
+  document.addEventListener('ended', function (e) {
+    var v = e.target; if (v && v.tagName === 'VIDEO' && v.duration > 60) bridge('onEnded');
+  }, true);
+
+  // 6) Image : meilleure qualité disponible + rendu un peu plus net (réglage « Image plus nette »)
+  if (window.__tvEnhance) {
+    css += 'video{filter:contrast(1.07) saturate(1.12) brightness(1.02)!important}';
+    // instances hls.js créées par les lecteurs (window.Hls posé par leur script)
+    try {
+      var patchHls = function (H) {
+        if (!H || !H.prototype || H.__tvp) return; H.__tvp = 1;
+        var a = H.prototype.attachMedia;
+        if (a) H.prototype.attachMedia = function () { (window.__tvHls = window.__tvHls || []).push(this); return a.apply(this, arguments); };
+      };
+      var _H = window.Hls; if (_H) patchHls(_H);
+      Object.defineProperty(window, 'Hls', { configurable: true, get: function () { return _H; }, set: function (v) { _H = v; try { patchHls(v); } catch (e) {} } });
+    } catch (e) {}
+  }
+  var qDone = false, stalls = 0, forced = [];
+  function bestQuality() {
+    if (!window.__tvEnhance || qDone) return;
+    try {
+      (window.__tvHls || []).forEach(function (h) {
+        var lv = h.levels || []; if (lv.length < 2) return;
+        var bi = 0; for (var i = 1; i < lv.length; i++) if ((lv[i].height || 0) * 1e7 + (lv[i].bitrate || 0) > (lv[bi].height || 0) * 1e7 + (lv[bi].bitrate || 0)) bi = i;
+        if (h.currentLevel !== bi) h.currentLevel = bi;
+        forced.push(function () { h.currentLevel = -1; }); qDone = true;
+      });
+    } catch (e) {}
+    try {
+      if (window.jwplayer) {
+        var p = window.jwplayer();
+        var ql = p && p.getQualityLevels ? p.getQualityLevels() || [] : [];
+        if (ql.length > 1) {
+          var bi2 = -1, bh = -1, auto = -1;
+          ql.forEach(function (q, i) {
+            var lab = String(q.label || '');
+            if (/auto/i.test(lab)) { auto = i; return; }
+            var h = q.height || parseInt(lab, 10) || (q.bitrate ? q.bitrate / 1e4 : 0);
+            if (h > bh) { bh = h; bi2 = i; }
+          });
+          if (bi2 >= 0) {
+            if (p.getCurrentQuality() !== bi2) p.setCurrentQuality(bi2);
+            if (auto >= 0) forced.push(function () { p.setCurrentQuality(auto); });
+            qDone = true;
+          }
+        }
+      }
+    } catch (e) {}
+    try {
+      if (window.videojs && window.videojs.getPlayers) {
+        var ps = window.videojs.getPlayers();
+        Object.keys(ps).forEach(function (k) {
+          var pl = ps[k]; if (!pl || !pl.qualityLevels) return;
+          var lv = pl.qualityLevels(); if (lv.length < 2) return;
+          var mx = 0; for (var i = 0; i < lv.length; i++) mx = Math.max(mx, lv[i].height || 0);
+          if (!mx) return;
+          for (var j = 0; j < lv.length; j++) lv[j].enabled = (lv[j].height || 0) === mx;
+          forced.push(function () { for (var j = 0; j < lv.length; j++) lv[j].enabled = true; });
+          qDone = true;
+        });
+      }
+    } catch (e) {}
+  }
+  // connexion trop lente pour la meilleure qualité (la vidéo bloque) → on rend la main à l'automatique
+  document.addEventListener('waiting', function (e) {
+    if (!forced.length || !e.target || e.target.tagName !== 'VIDEO' || !(e.target.currentTime > 5)) return;
+    if (++stalls >= 3) { forced.forEach(function (f) { try { f(); } catch (x) {} }); forced = []; }
+  }, true);
+
   // Lien mort côté hébergeur (dans l'iframe du lecteur)
   function checkDead() {
     try {
@@ -216,7 +288,7 @@
     } catch (e) {}
   })();
 
-  function tick() { addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); }
+  function tick() { addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); bestQuality(); }
   document.addEventListener('DOMContentLoaded', tick);
   window.addEventListener('load', tick);
   var n = 0, iv = setInterval(function () { tick(); if (++n > 600) clearInterval(iv); }, 1000);

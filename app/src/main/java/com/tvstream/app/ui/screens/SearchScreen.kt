@@ -38,11 +38,16 @@ import com.tvstream.app.ui.Entry
 import com.tvstream.app.ui.components.tvTextField
 import com.tvstream.app.ui.theme.TvColors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.onFocusChanged
 
 @Composable
 fun SearchScreen(entry: Entry) {
-    var query by rememberSaveable { mutableStateOf((entry.cache["q"] as? String).orEmpty()) }
+    // recherche envoyée par le téléphone (Caster) : déjà remplie et lancée
+    val pushed = entry.cache.remove("pq") as? String
+    // TV : résultats envoyés du téléphone → focus sur le 1er résultat, pas sur le champ (pas de clavier)
+    val fromPhone = rememberSaveable { pushed != null }
+    var query by rememberSaveable { mutableStateOf(pushed ?: (entry.cache["q"] as? String).orEmpty()) }
     @Suppress("UNCHECKED_CAST")
     var results by remember { mutableStateOf((entry.cache["r"] as? List<MediaItem>).orEmpty()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -54,12 +59,12 @@ fun SearchScreen(entry: Entry) {
     LaunchedEffect(Unit) {
         Repository.prewarmSearch()
         // TV : focus direct sur le champ (télécommande). Téléphone : rien, le clavier s'ouvre quand on touche le champ.
-        if (tv && entry.focusKey == null) runCatching { fieldFocus.requestFocus() }
+        if (tv && entry.focusKey == null && !fromPhone) runCatching { fieldFocus.requestFocus() }
     }
 
     // recherche seulement quand on valide (touche Rechercher / OK du clavier, ou en quittant le champ) :
     // plus de recherche à chaque lettre (ça faisait ramer la frappe)
-    var submitted by rememberSaveable { mutableStateOf((entry.cache["q"] as? String).orEmpty()) }
+    var submitted by rememberSaveable { mutableStateOf(pushed ?: (entry.cache["q"] as? String).orEmpty()) }
     fun submit() { submitted = query.trim() }
     LaunchedEffect(submitted) {
         if (submitted == entry.cache["q"]) return@LaunchedEffect
@@ -81,7 +86,7 @@ fun SearchScreen(entry: Entry) {
         title = "Recherche",
         items = results,
         gridState = rememberLazyGridState(),
-        focusFirst = false,
+        focusFirst = fromPhone,
         subtitle = if (results.isNotEmpty()) "${results.size} résultats" else "Films, séries et animés",
         header = {
             Column(Modifier.fillMaxWidth().padding(top = if (tv) 16.dp else 4.dp, bottom = 8.dp),
@@ -114,6 +119,20 @@ fun SearchScreen(entry: Entry) {
                         .onFocusChanged { if (!it.isFocused && query.trim() != submitted) submit() }
                         .tvTextField(focus, keyboard),
                 )
+                // téléphone relié à une TV : la recherche peut s'afficher sur la TV
+                if (!tv && com.tvstream.app.data.Cast.target != null) {
+                    val castScope = androidx.compose.runtime.rememberCoroutineScope()
+                    Spacer(Modifier.height(10.dp))
+                    com.tvstream.app.ui.components.Chip("📺  Afficher sur la TV", {
+                        val q = query.trim()
+                        if (q.length < 2) { status = "Tape au moins 2 lettres"; return@Chip }
+                        keyboard?.hide()
+                        castScope.launch {
+                            status = if (com.tvstream.app.data.Cast.search(q)) "Recherche « $q » affichée sur la TV"
+                                else "La TV ne répond pas : Arasaka est-il ouvert dessus ?"
+                        }
+                    })
+                }
                 status?.let {
                     Spacer(Modifier.height(10.dp))
                     Text(it, color = TvColors.TextDim, style = MaterialTheme.typography.bodyLarge)

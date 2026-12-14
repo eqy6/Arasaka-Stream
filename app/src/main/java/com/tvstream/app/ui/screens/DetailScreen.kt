@@ -1,5 +1,6 @@
 package com.tvstream.app.ui.screens
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -303,7 +304,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     modifier = Modifier.fillMaxSize().blur(34.dp).alpha(0.5f))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.2f), 0.55f to Color.Transparent, 1f to TvColors.Bg)))
                 AsyncImage(d.poster, d.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.Center).padding(top = 30.dp).width(210.dp).height(315.dp)
+                    modifier = Modifier.align(Alignment.Center).statusBarsPadding().padding(top = 30.dp).width(210.dp).height(315.dp)
                         .shadow(30.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(TvColors.SurfaceHi))
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {

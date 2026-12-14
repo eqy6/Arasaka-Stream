@@ -25,3 +25,7 @@ ps4/pkg.gp4
 .DS_Store
 Thumbs.db
 .claude/settings.local.json
+
+# clés de signature
+*.keystore
+*.jks

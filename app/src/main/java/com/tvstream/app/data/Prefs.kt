@@ -73,6 +73,16 @@ object Prefs {
         get() = sp.getBoolean("desktop_ua", false)
         set(v) = sp.edit().putBoolean("desktop_ua", v).apply()
 
+    /** Fin d'un épisode : compte à rebours puis épisode suivant. */
+    var autoNext: Boolean
+        get() = sp.getBoolean("auto_next", true)
+        set(v) = sp.edit().putBoolean("auto_next", v).apply()
+
+    /** Lecteurs : meilleure qualité forcée + image un peu plus nette (contraste / netteté). */
+    var sharpen: Boolean
+        get() = sp.getBoolean("sharpen", true)
+        set(v) = sp.edit().putBoolean("sharpen", v).apply()
+
     /** Adresse IP d'une TV ajoutée à la main pour « Caster ». */
     var castManualHost: String?
         get() = sp.getString("cast_manual_host", null)

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -126,7 +127,8 @@ fun RemoteScreen() {
     }
     fun send(cmd: String, v: Int = 0) = scope.launch { Cast.command(cmd, v); delay(400); Cast.command("status")?.let { st = it } }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).statusBarsPadding().padding(22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("‹", color = Color.White, fontSize = 34.sp, modifier = Modifier.clickable { nav.pop() }.padding(end = 14.dp))
             Column(Modifier.weight(1f)) {
@@ -177,6 +179,27 @@ fun RemoteScreen() {
         }
         Spacer(Modifier.height(30.dp))
         Chip("⏹  Arrêter la vidéo sur la TV", { send("stop") })
+        // taper la recherche au clavier du téléphone, résultats sur la TV
+        Spacer(Modifier.height(28.dp))
+        var q by remember { mutableStateOf("") }
+        var qMsg by remember { mutableStateOf<String?>(null) }
+        val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+        fun sendSearch() {
+            val t = q.trim()
+            if (t.length < 2) { qMsg = "Tape au moins 2 lettres"; return }
+            kb?.hide()
+            scope.launch { qMsg = if (Cast.search(t)) "« $t » affiché sur la TV" else "La TV ne répond pas" }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Rechercher sur la TV…") },
+                leadingIcon = { Text("🔍") }, shape = RoundedCornerShape(28.dp),
+                keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { sendSearch() }),
+                modifier = Modifier.weight(1f))
+            Spacer(Modifier.size(8.dp))
+            Chip("📺", { sendSearch() })
+        }
+        qMsg?.let { Text(it, color = TvColors.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
         Spacer(Modifier.height(12.dp))
         Chip("📱  Se déconnecter de la TV", { Cast.disconnect(); nav.pop() })
     }

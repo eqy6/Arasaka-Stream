@@ -1,5 +1,6 @@
 package com.tvstream.app.ui.screens
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -139,6 +140,7 @@ fun EditProfileScreen(screen: Screen.EditProfile) {
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .then(if (com.tvstream.app.ui.LocalIsTv.current) Modifier else Modifier.statusBarsPadding())
             .padding(horizontal = if (com.tvstream.app.ui.LocalIsTv.current) 64.dp else 20.dp, vertical = 36.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {

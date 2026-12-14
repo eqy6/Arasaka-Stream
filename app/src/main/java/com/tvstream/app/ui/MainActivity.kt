@@ -2,6 +2,9 @@ package com.tvstream.app.ui
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,6 +38,11 @@ import com.tvstream.app.ui.theme.TvTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // téléphone : l'app s'affiche jusqu'en haut de l'écran (sous l'heure / la batterie), plus de bande noire
+        if (!com.tvstream.app.BuildConfig.IS_TV) enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.dark(0xFF0E1014.toInt()),
+        )
         setContent { TvTheme { AppRoot() } }
     }
 }
@@ -64,6 +73,17 @@ private fun AppRoot() {
         }
     }
     com.tvstream.app.ui.components.UpdateCheckOnLaunch()
+    // TV : recherche tapée sur le téléphone → écran Recherche avec les résultats
+    val incoming = com.tvstream.app.data.Cast.incomingSearch
+    androidx.compose.runtime.LaunchedEffect(incoming) {
+        val q = incoming ?: return@LaunchedEffect
+        com.tvstream.app.data.Cast.incomingSearch = null
+        // comme l'onglet Recherche (barre d'onglets visible) ; profil pas encore choisi : par-dessus
+        if (com.tvstream.app.data.Profiles.current != null) nav.resetTo(Screen.Home)
+        else if (nav.current.screen == Screen.Search) nav.pop()
+        nav.push(Screen.Search)
+        nav.current.cache["pq"] = q
+    }
     BackHandler(enabled = nav.stack.size > 1) {
         val gone = nav.current
         if (nav.pop()) holder.removeState(gone.id.toString())
@@ -74,7 +94,9 @@ private fun AppRoot() {
     val tvTab = if (isTv) com.tvstream.app.ui.components.tvTabOf(nav) else -1
     CompositionLocalProvider(LocalNav provides nav, LocalIsTv provides isTv, LocalDims provides if (isTv) TvDims else PhoneDims,
         LocalTopInset provides if (tvTab >= 0) com.tvstream.app.ui.components.TV_TOPBAR_H else 0.dp) {
-        Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
+        Box(Modifier.fillMaxSize().background(TvColors.Bg)
+            // téléphone : rien sous la barre de navigation Android (boutons / geste)
+            .then(if (isTv) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars))) {
             val entry = nav.current
             // TV, onglets autres que l'accueil : halo rouge en haut (comme la PS4) et place pour la barre
             val padTop = tvTab > 0

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -63,7 +64,8 @@ fun PageHeader(title: String, icon: String? = null, subtitle: String? = null, mo
         }
         return
     }
-    Column(modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    // l'app passe sous la barre d'état (halo jusqu'en haut) : le titre reste sous l'heure / la batterie
+    Column(modifier.fillMaxWidth().statusBarsPadding().padding(top = 18.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (icon != null) {
             Box(
                 Modifier.size(58.dp).clip(RoundedCornerShape(20.dp))

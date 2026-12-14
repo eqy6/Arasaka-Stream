@@ -33,7 +33,12 @@ object Cast {
         fun play(meta: WatchMeta, seek: Double)
         fun command(cmd: String, value: Int)
         fun status(): JSONObject
+        /** Recherche tapée sur le téléphone : affichée sur la TV. */
+        fun search(query: String)
     }
+
+    /** TV : dernière recherche reçue du téléphone (l'écran principal l'ouvre puis la remet à null). */
+    var incomingSearch by mutableStateOf<String?>(null)
     @Volatile var tvHandler: TvHandler? = null
     private var server: ServerSocket? = null
 
@@ -68,6 +73,11 @@ object Cast {
                     else { main.post { h?.play(meta, req.optDouble("seek", 0.0)) }; JSONObject().put("ok", h != null) }
                 }
                 "status" -> h?.status() ?: JSONObject().put("active", false)
+                "search" -> {
+                    val q = req.optString("q").trim().take(100)
+                    if (q.length < 2) JSONObject().put("ok", false)
+                    else { main.post { h?.search(q) }; JSONObject().put("ok", h != null) }
+                }
                 "toggle", "play_", "pause", "seek", "seekTo", "stop" -> {
                     main.post { h?.command(req.optString("cmd"), req.optInt("value")) }; JSONObject().put("ok", true)
                 }
@@ -173,6 +183,12 @@ object Cast {
     suspend fun command(cmd: String, value: Int = 0): JSONObject? {
         val dev = target ?: return null
         return send(dev, JSONObject().put("cmd", cmd).put("value", value))
+    }
+
+    /** Affiche une recherche sur la TV (taper au clavier du téléphone plutôt qu'à la télécommande). */
+    suspend fun search(query: String): Boolean {
+        val dev = target ?: return false
+        return send(dev, JSONObject().put("cmd", "search").put("q", query))?.optBoolean("ok") == true
     }
 
     /** Se déconnecter : les lectures repartent sur le téléphone. */

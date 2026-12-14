@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -50,9 +51,19 @@ data class NavTab(val label: String, val icon: String)
 @Composable
 fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(34.dp)
-    var previous by remember { mutableIntStateOf(selected) }
-    val movingRight = selected >= previous
-    LaunchedEffect(selected) { kotlinx.coroutines.delay(450); previous = selected }
+    // bords de la bulle, en nombre d'onglets (0 = bord gauche de la barre)
+    val leftA = remember { androidx.compose.animation.core.Animatable(selected.toFloat()) }
+    val rightA = remember { androidx.compose.animation.core.Animatable(selected + 1f) }
+    LaunchedEffect(selected) {
+        // sens calculé depuis la position RÉELLE de la bulle (pas l'onglet d'avant) : appuis rapides enchaînés,
+        // changement de direction en plein vol… les deux bords ne se croisent plus (la bulle disparaissait)
+        val target = selected.toFloat()
+        val right = target > leftA.value
+        val fast = spring<Float>(dampingRatio = 0.55f, stiffness = 700f)
+        val slow = spring<Float>(dampingRatio = 0.62f, stiffness = 170f)
+        launch { leftA.animateTo(target, if (right) slow else fast) }
+        launch { rightA.animateTo(target + 1f, if (right) fast else slow) }
+    }
 
     BoxWithConstraints(
         modifier
@@ -66,11 +77,12 @@ fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modi
             .border(1.dp, Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x14FFFFFF), Color(0x33FFFFFF))), shape)
     ) {
         val tabW = maxWidth / tabs.size
-        val fast = spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.55f, stiffness = 700f)
-        val slow = spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.62f, stiffness = 170f)
-        val left by animateDpAsState(tabW * selected, if (movingRight) slow else fast, label = "liquidLeft")
-        val right by animateDpAsState(tabW * (selected + 1), if (movingRight) fast else slow, label = "liquidRight")
-        val width = right - left
+        // largeur jamais sous 80 % d'un onglet, jamais hors de la barre (rebond des ressorts)
+        var l = leftA.value; var r = rightA.value
+        if (r - l < 0.8f) { val c = (l + r) / 2f; l = c - 0.4f; r = c + 0.4f }
+        l = l.coerceAtLeast(-0.03f); r = r.coerceAtMost(tabs.size + 0.03f)
+        val left = tabW * l
+        val width = tabW * (r - l)
         val stretch = ((width - tabW) / tabW).coerceIn(0f, 1.5f)
         val squash by animateFloatAsState(1f - 0.18f * stretch.coerceAtMost(1f), spring(stiffness = Spring.StiffnessMedium), label = "squash")
 

@@ -42,7 +42,7 @@ import com.tvstream.app.player.PlayerActivity
 import com.tvstream.app.ui.LocalNav
 import com.tvstream.app.ui.Screen
 import com.tvstream.app.ui.components.Chip
-import com.tvstream.app.ui.components.tvTextField
+import com.tvstream.app.ui.components.EditField
 import com.tvstream.app.ui.theme.TvColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -112,13 +112,7 @@ fun SettingsScreen() {
                 color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(fw)
             )
             Text("Adresse actuelle : ${url.ifEmpty { "(pas encore détectée)" }}", color = TvColors.Text, style = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = source, onValueChange = { source = it.trim() }, singleLine = true,
-                label = { Text("Page d'adresses (contient _SAFE_PAYLOAD)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, showKeyboardOnFocus = false),
-                keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.moveFocus(FocusDirection.Down) }),
-                colors = fieldColors, modifier = Modifier.fillMaxWidth(fw).tvTextField(focus, keyboard),
-            )
+            EditField(source, { source = it.trim() }, "Page d'adresses (contient _SAFE_PAYLOAD)", Modifier.fillMaxWidth(fw))
             com.tvstream.app.ui.components.ButtonFlow {
                 Chip("Vérifier maintenant", {
                     domainStatus = "Recherche de l'adresse…"
@@ -142,40 +136,29 @@ fun SettingsScreen() {
                 color = TvColors.TextDim, style = MaterialTheme.typography.bodyLarge
             )
         } else {
-            OutlinedTextField(
-                value = url, onValueChange = { url = it.trim() }, singleLine = true,
-                label = { Text("URL de base du site (ex. https://exemple.com/)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, showKeyboardOnFocus = false),
-                keyboardActions = KeyboardActions(onNext = { keyboard?.hide(); focus.moveFocus(FocusDirection.Down) }),
-                colors = fieldColors, textStyle = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.fillMaxWidth(fw).tvTextField(focus, keyboard),
-            )
+            EditField(url, { url = it.trim() }, "URL de base du site (ex. https://exemple.com/)", Modifier.fillMaxWidth(fw),
+                textStyle = MaterialTheme.typography.headlineSmall)
         }
 
-        OutlinedTextField(
-            value = animeUrl, onValueChange = { animeUrl = it.trim() }, singleLine = true,
-            label = { Text("Site des animés (onglet Animés + recherche)") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, showKeyboardOnFocus = false),
-            keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.moveFocus(FocusDirection.Down) }),
-            colors = fieldColors, modifier = Modifier.fillMaxWidth(fw).tvTextField(focus, keyboard),
-        )
+        EditField(animeUrl, { animeUrl = it.trim() }, "Site des animés (onglet Animés + recherche)", Modifier.fillMaxWidth(fw))
 
         Text("Modèle de recherche ({base} = URL, {q} = texte)", color = TvColors.TextDim, style = MaterialTheme.typography.titleMedium)
         com.tvstream.app.ui.components.ButtonFlow {
             Prefs.SEARCH_PRESETS.forEach { (name, value) -> Chip(name, { tpl = value }, selected = tpl == value) }
         }
-        OutlinedTextField(
-            value = tpl, onValueChange = { tpl = it }, singleLine = true,
-            label = { Text("Modèle d'URL de recherche") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, showKeyboardOnFocus = false),
-            keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.moveFocus(FocusDirection.Down) }),
-            colors = fieldColors, modifier = Modifier.fillMaxWidth(fw).tvTextField(focus, keyboard),
-        )
+        EditField(tpl, { tpl = it }, "Modèle d'URL de recherche", Modifier.fillMaxWidth(fw))
 
         com.tvstream.app.ui.components.ButtonFlow {
             Chip("Bloqueur de pubs : ${if (adblock) "ACTIVÉ" else "désactivé"}", { adblock = !adblock }, selected = adblock)
             Chip("Blocage strict lecteurs : ${if (strict) "oui" else "non"}", { strict = !strict }, selected = strict)
             Chip("User-Agent bureau : ${if (desktop) "oui" else "non"}", { desktop = !desktop }, selected = desktop)
+        }
+        Text("Lecture", color = TvColors.TextDim, style = MaterialTheme.typography.titleMedium)
+        com.tvstream.app.ui.components.ButtonFlow {
+            var autoNext by remember { mutableStateOf(Prefs.autoNext) }
+            var sharpen by remember { mutableStateOf(Prefs.sharpen) }
+            Chip("Épisode suivant auto : ${if (autoNext) "oui" else "non"}", { autoNext = !autoNext; Prefs.autoNext = autoNext }, selected = autoNext)
+            Chip("Image plus nette : ${if (sharpen) "oui" else "non"}", { sharpen = !sharpen; Prefs.sharpen = sharpen }, selected = sharpen)
         }
 
         Profiles.current?.let { prof ->

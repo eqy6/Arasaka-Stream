@@ -37,6 +37,8 @@ import com.tvstream.app.data.Prefs
 import com.tvstream.app.data.Profiles
 import com.tvstream.app.data.WatchMeta
 import org.json.JSONObject
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Lecteur plein écran WebView.
@@ -108,6 +110,7 @@ class PlayerActivity : Activity() {
     private lateinit var cursor: CursorView
     private lateinit var hint: TextView
     private lateinit var overlay: TextView
+    private lateinit var nextBox: TextView
     private var driverStarted = false
     private var meta: WatchMeta? = null
     private var seekTo = 0.0
@@ -134,12 +137,32 @@ class PlayerActivity : Activity() {
     private val hideCursor = Runnable { if (playing && videoDetected) cursor.shown = false }
     private val hideHint = Runnable { hint.visibility = View.GONE }
 
-    private val injectJs by lazy { assets.open("inject.js").bufferedReader().use { it.readText() } }
+    private val injectJs by lazy { "window.__tvEnhance=${Prefs.sharpen};" + assets.open("inject.js").bufferedReader().use { it.readText() } }
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.SupervisorJob())
+
+    /** Plein écran total : sous l'encoche / la caméra et sans barres système (sinon la vidéo est décalée). */
+    private fun immersive() {
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive()
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        immersive()
 
         startUrl = intent.getStringExtra(EXTRA_URL) ?: return finish()
         current = java.lang.ref.WeakReference(this)
@@ -173,6 +196,14 @@ class PlayerActivity : Activity() {
         root.addView(cursor, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 48 })
+        nextBox = TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt()); textSize = 18f
+            setBackgroundColor(0xE6141820.toInt()); setPadding(40, 26, 40, 26)
+            visibility = View.GONE
+            setOnClickListener { launchNext() }
+        }
+        root.addView(nextBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.BOTTOM or android.view.Gravity.END).apply { bottomMargin = (resources.displayMetrics.heightPixels * 0.17f).toInt(); marginEnd = 64 })
         setContentView(root)
         ui.postDelayed(hideHint, 6000)
 
@@ -257,7 +288,11 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             if (pos != prevPos) { prevPos = pos; lastMoveAt = SystemClock.elapsedRealtime() }
             lastPos = pos; lastDur = dur
-            ui.post { maybeSave(false) }
+            ui.post {
+                maybeSave(false)
+                // certains lecteurs ne signalent pas la fin : à 2 s de la fin d'un épisode, on lance le compte à rebours
+                if (dur > 300 && pos >= dur - 2.5) startNextCountdown()
+            }
         }
 
         /** Appui natif aux coordonnées CSS d'un élément de la page (isTrusted = true côté site). */
@@ -279,6 +314,9 @@ class PlayerActivity : Activity() {
                 maybeSave(true); finish()
             }
         }
+
+        @JavascriptInterface
+        fun onEnded() { ui.post { startNextCountdown() } }
 
         @JavascriptInterface
         fun onVideoHost(host: String, duration: Double) { if (mode != MODE_PAGE) android.util.Log.i("TVStream", "VIDEO_HOST $host dur=$duration") }
@@ -576,6 +614,10 @@ class PlayerActivity : Activity() {
         }
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         if (mode == MODE_PAGE) { if (code == KeyEvent.KEYCODE_BACK) finish(); return true }
+        if (nextBox.visibility == View.VISIBLE) when (code) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (event.repeatCount == 0) launchNext(); return true }
+            KeyEvent.KEYCODE_BACK -> { if (event.repeatCount == 0) cancelNext(); return true }
+        }
 
         val step = (14f + event.repeatCount * 6f).coerceAtMost(70f) * resources.displayMetrics.density / 2f
         when (code) {
@@ -674,7 +716,66 @@ class PlayerActivity : Activity() {
         .put("pos", lastPos).put("dur", lastDur).put("video", videoDetected)
         .put("playing", SystemClock.elapsedRealtime() - lastMoveAt < 4500)
 
+    // ------------------------------------------------------------ épisode suivant automatique
+    private var nextState = 0          // 0 = rien, 1 = compte à rebours, 2 = annulé / lancé
+    private var nextMeta: WatchMeta? = null
+    private var countdown = 10
+    private val tickNext = object : Runnable {
+        override fun run() {
+            if (nextState != 1) return
+            val m = nextMeta
+            if (m != null && countdown <= 0) { launchNext(); return }
+            nextBox.text = if (m == null) "Recherche de l'épisode suivant…"
+                else "Épisode suivant : ${m.episode ?: ""} dans $countdown s\n" +
+                    (if (isTv) "OK : lancer maintenant · Retour : annuler" else "Touche ici pour lancer · Retour : annuler")
+            if (m != null) countdown--
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun startNextCountdown() {
+        val m = meta ?: return
+        if (nextState != 0 || !Prefs.autoNext || !m.series || m.episodeIndex < 0 || !playing) return
+        nextState = 1; countdown = 10
+        nextBox.visibility = View.VISIBLE
+        ui.post(tickNext)
+        scope.launch {
+            val nm = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { nextEpisodeMeta(m) } }.getOrNull()
+            if (nextState != 1) return@launch
+            if (nm == null) { nextState = 2; nextBox.visibility = View.GONE; toast("Dernier épisode disponible"); return@launch }
+            nextMeta = nm
+        }
+    }
+
+    /** Épisode suivant, même langue, même lecteur (par nom) si possible. */
+    private suspend fun nextEpisodeMeta(m: WatchMeta): WatchMeta? {
+        val d = com.tvstream.app.data.Repository.detail(m.pageUrl)
+        val g = d.langs.firstOrNull { it.lang == m.lang } ?: d.langs.firstOrNull() ?: return null
+        val idx = m.episodeIndex + 1
+        val ep = g.episodes.getOrNull(idx) ?: return null
+        val plIdx = ep.players.indexOfFirst { it.name == m.playerName }.takeIf { it >= 0 }
+            ?: m.playerIndex.takeIf { it in ep.players.indices } ?: 0
+        val pl = ep.players.getOrNull(plIdx) ?: return null
+        return com.tvstream.app.ui.buildMeta(d, g, idx, ep, plIdx, pl, null)
+    }
+
+    private fun launchNext() {
+        val nm = nextMeta ?: return
+        if (nextState != 1) return
+        nextState = 2
+        if (lastDur > 0) { lastPos = lastDur; maybeSave(true) }     // épisode actuel marqué terminé
+        startWatch(this, nm, 0.0)
+        finish()
+    }
+
+    private fun cancelNext() {
+        nextState = 2
+        nextBox.visibility = View.GONE
+        ui.removeCallbacks(tickNext)
+    }
+
     override fun onDestroy() {
+        scope.cancel()
         if (current?.get() === this) current = null
         ui.removeCallbacksAndMessages(null)
         (web.parent as? ViewGroup)?.removeView(web)
