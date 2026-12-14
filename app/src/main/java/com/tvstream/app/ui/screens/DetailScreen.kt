@@ -147,6 +147,8 @@ private fun DetailContent(entry: Entry, d: Detail) {
         epLoading = false
     }
     // TMDB : images, note, distribution, et numéro du titre pour le lecteur Vidora (4K VO + sous-titres)
+    // animés : pas de distribution (doubleurs japonais, sans intérêt ici)
+    val isAnimePage = remember(d.url) { Repository.isAnime(d.url) }
     var tmDone by remember(d.url) { mutableStateOf(!com.tvstream.app.data.Tmdb.enabled) }
     val tm by androidx.compose.runtime.produceState<com.tvstream.app.data.Tmdb.Info?>(null, d.url) {
         value = kotlinx.coroutines.withTimeoutOrNull(5000) { com.tvstream.app.data.Tmdb.forDetail(d) }; tmDone = true
@@ -367,13 +369,13 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp))
             }
-            tm?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
+            tm?.cast?.takeIf { it.isNotEmpty() && !isAnimePage }?.let { cast ->
                 androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(cast.size) { i -> CastItem(cast[i], 64.dp) }
                 }
             }
-            d.info.take(4).forEach { (k, value) ->
+            d.info.filterNot { isAnimePage && it.first.lowercase().startsWith("acteur") }.take(4).forEach { (k, value) ->
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)) {
                     Text(k.uppercase(), color = TvColors.TextDim, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(110.dp).padding(top = 3.dp))
                     Text(value, color = TvColors.Text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -449,13 +451,13 @@ private fun DetailContent(entry: Entry, d: Detail) {
                         Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.95f))
                     }
-                    tm?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
+                    tm?.cast?.takeIf { it.isNotEmpty() && !isAnimePage }?.let { cast ->
                         Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             cast.take(8).forEach { CastItem(it, 58.dp) }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    d.info.take(2).forEach { (k, value) ->
+                    d.info.filterNot { isAnimePage && it.first.lowercase().startsWith("acteur") }.take(2).forEach { (k, value) ->
                         Row(Modifier.padding(top = 2.dp)) {
                             Text("$k : ", color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                             Text(value, color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
