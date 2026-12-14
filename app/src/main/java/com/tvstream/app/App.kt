@@ -13,7 +13,11 @@ class App : Application(), ImageLoaderFactory {
         Prefs.init(this)
         com.tvstream.app.data.Profiles.init(this)
         com.tvstream.app.data.PlayerStats.init(this)
-        com.tvstream.app.data.Tmdb.init(this)
+        val tmdbPrefs = getSharedPreferences("tmdb", MODE_PRIVATE)
+        com.tvstream.app.data.Tmdb.init(object : com.tvstream.app.data.Tmdb.Store {
+            override fun get(key: String) = tmdbPrefs.getString(key, null)
+            override fun put(key: String, value: String) = tmdbPrefs.edit().putString(key, value).apply()
+        }, BuildConfig.TMDB_TOKEN) { Prefs.tmdb }
         com.tvstream.app.data.WebSearch.appContext = this
         Http.init(this)
         AdBlocker.init(this)

@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "TVStream"
 include(":app")
+include(":desktop")   // version PC (.exe)

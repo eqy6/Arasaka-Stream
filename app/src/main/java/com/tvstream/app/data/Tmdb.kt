@@ -1,7 +1,5 @@
 package com.tvstream.app.data
 
-import android.content.Context
-import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -30,16 +28,21 @@ object Tmdb {
         val rating: Double, val year: String?, val genres: List<String>, val cast: List<Person>,
     )
 
-    private val token = com.tvstream.app.BuildConfig.TMDB_TOKEN
-    private lateinit var sp: SharedPreferences
+    /** Stockage clé → valeur de l'appareil (SharedPreferences sur Android, fichier sur PC). */
+    interface Store { fun get(key: String): String?; fun put(key: String, value: String) }
+
+    private var token = ""
+    private var isOn: () -> Boolean = { true }
+    private lateinit var sp: Store
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
     private val gate = Semaphore(4)
     private val infos = ConcurrentHashMap<String, Info>()
     private val misses = ConcurrentHashMap.newKeySet<String>()
 
-    fun init(ctx: Context) { sp = ctx.getSharedPreferences("tmdb", Context.MODE_PRIVATE) }
+    /** Code commun Android / PC : chaque app donne son stockage, le jeton et le réglage « activé ». */
+    fun init(store: Store, token: String, isOn: () -> Boolean) { sp = store; this.token = token; this.isOn = isOn }
 
-    val enabled get() = token.isNotEmpty() && Prefs.tmdb
+    val enabled get() = token.isNotEmpty() && isOn()
 
     fun img(path: String?, size: String): String? = path?.takeIf { it.isNotEmpty() }?.let { IMG + size + it }
 
@@ -101,12 +104,12 @@ object Tmdb {
 
     /** Correspondance gardée sur l'appareil (« id|tv » ou « - » si introuvable). */
     private suspend fun matchCached(key: String, title: String, year: String?, tv: Boolean?): Pair<Int, Boolean>? {
-        sp.getString("m|$key", null)?.let { v -> return if (v == "-") null else v.split("|").let { it[0].toInt() to (it[1] == "1") } }
+        sp.get("m|$key")?.let { v -> return if (v == "-") null else v.split("|").let { it[0].toInt() to (it[1] == "1") } }
         if (key in misses) return null
         val r = gate.withPermit { withContext(Dispatchers.IO) { runCatching { search(title, year, tv) } } }
         if (r.isFailure) { misses += key; return null }      // pas de réseau : on réessaiera au prochain lancement
         val m = r.getOrNull()
-        sp.edit().putString("m|$key", m?.let { "${it.first}|${if (it.second) 1 else 0}" } ?: "-").apply()
+        sp.put("m|$key", m?.let { "${it.first}|${if (it.second) 1 else 0}" } ?: "-")
         return m
     }
 
@@ -158,22 +161,22 @@ object Tmdb {
 
     // ------------------------------------------------------------ affiches des listes
     /** État de l'affiche sur l'appareil : URL TMDB, "" = pas de correspondance (garder le site), null = pas encore cherché. */
-    fun cachedPosterState(url: String): String? = if (!enabled) "" else sp.getString("p|$url", null)?.let { if (it == "-") "" else it }
+    fun cachedPosterState(url: String): String? = if (!enabled) "" else sp.get("p|$url")?.let { if (it == "-") "" else it }
 
     /** Affiche déjà connue sur l'appareil (instantané, pas de réseau). */
-    fun cachedPoster(item: MediaItem): String? = if (!enabled) null else sp.getString("p|${item.url}", null)?.takeIf { it != "-" }
+    fun cachedPoster(item: MediaItem): String? = if (!enabled) null else sp.get("p|${item.url}")?.takeIf { it != "-" }
 
     /** Affiche TMDB d'une carte de liste (null = garder celle du site). */
     suspend fun poster(item: MediaItem): String? {
         if (!enabled) return null
-        sp.getString("p|${item.url}", null)?.let { return it.takeIf { p -> p != "-" } }
+        sp.get("p|${item.url}")?.let { return it.takeIf { p -> p != "-" } }
         val tv = when {
             SEASON.containsMatchIn(item.title) || item.subtitle?.contains(Regex("(?i)saison|[ée]pisode")) == true -> true
             else -> null
         }
         val m = matchCached("c|${item.url}", item.title, null, tv)
         val p = m?.let { info(it.first, it.second) }?.poster?.replace("/w500/", "/w342/")
-        if (m == null || p != null) sp.edit().putString("p|${item.url}", p ?: "-").apply()
+        if (m == null || p != null) sp.put("p|${item.url}", p ?: "-")
         return p
     }
 
