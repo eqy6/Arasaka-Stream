@@ -23,7 +23,7 @@ android {
         versionCode = 9
         versionName = "1.4.2"
         // dépôt GitHub (public) dont les releases servent aux mises à jour automatiques
-        buildConfigField("String", "UPDATE_REPO", "\"eqy6/arasaka\"")
+        buildConfigField("String", "UPDATE_REPO", "\"eqy6/Arasaka-Stream\"")
         // jeton TMDB (affiches, images, distribution) : dans local.properties, vide si absent
         buildConfigField("String", "TMDB_TOKEN", "\"${localProps.getProperty("tmdb.token", "")}\"")
     }
