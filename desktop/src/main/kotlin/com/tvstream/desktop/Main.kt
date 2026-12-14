@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +84,7 @@ sealed interface Screen {
     data object Search : Screen
     data object WatchList : Screen
     data object Settings : Screen
+    data class Player(val req: PlayRequest) : Screen
 }
 
 class Nav {
@@ -118,6 +120,15 @@ fun App() {
         Repo.resolveDomain()
         // test : ouvrir directement une fiche (variable d'environnement ARASAKA_OPEN=url)
         System.getenv("ARASAKA_OPEN")?.let { nav.push(Screen.Detail(it, "")) }
+        // test : lancer une lecture (ARASAKA_PLAY=url|n° du lecteur ou url|vidora)
+        System.getenv("ARASAKA_PLAY")?.split('|')?.let { (url, which) ->
+            System.err.println("lecteur: test $url $which")
+            val d = Repo.detail(url)
+            val p = if (which == "vidora") com.tvstream.app.data.Tmdb.vidoraPlayer(Repo.tmdbFor(url), d, null) else d.players.getOrNull(which.toInt())
+            if (p != null) nav.push(Screen.Player(
+                if (p.url != null && p.click == null) PlayRequest(d.title, d.url, directUrl = p.url, label = p.name)
+                else PlayRequest(d.title, d.url, playerClick = p.click, playerFirst = which == "0", label = p.name)))
+        }
     }
     Row(Modifier.fillMaxSize().background(C.Bg)) {
         SideRail(nav)
@@ -128,6 +139,7 @@ fun App() {
                     Screen.Animes -> HomeScreen(nav, anime = true)
                     is Screen.Browse -> BrowseScreen(nav, s)
                     is Screen.Detail -> DetailScreen(nav, s)
+                    is Screen.Player -> PlayerScreen(nav, s.req)
                     else -> Placeholder(s)
                 }
             }

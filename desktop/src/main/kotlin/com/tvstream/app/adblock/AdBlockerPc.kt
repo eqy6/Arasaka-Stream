@@ -7,6 +7,8 @@ object AdBlocker {
             .map { it.substringBefore('#').trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
     }
 
+    fun hostList(): List<String> = hosts.toList()
+
     fun isBlockedHost(host: String?): Boolean {
         if (host == null) return false
         var h = host.lowercase()

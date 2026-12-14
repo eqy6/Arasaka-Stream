@@ -273,6 +273,22 @@ fun DetailScreen(nav: Nav, s: Screen.Detail) {
     val info = rememberInfo(s.url)
     var langIdx by remember(d.url) { mutableIntStateOf(d.langs.indexOfFirst { it.lang == "VF" }.coerceAtLeast(0)) }
     var epIdx by remember(d.url) { mutableIntStateOf(0) }
+    val lang = d.langs.getOrNull(langIdx)
+    val episode = lang?.episodes?.getOrNull(epIdx)
+    // lecteurs : ceux de la fiche (film) ou de l'épisode choisi (sur la fiche ou sur la page de l'épisode)
+    val players by produceState(if (d.langs.isEmpty()) d.players else episode?.players.orEmpty(), d.url, langIdx, epIdx) {
+        if (d.langs.isNotEmpty() && episode != null && episode.players.isEmpty() && episode.pageUrl != null)
+            value = runCatching { Repo.detail(episode.pageUrl!!).players }.getOrDefault(emptyList())
+    }
+    val vidora = Tmdb.vidoraPlayer(info, d, episode)
+    fun play(i: Int, p: com.tvstream.app.data.Player) {
+        val epPage = episode?.pageUrl?.takeIf { episode.players.isEmpty() }
+        val title = d.title + (episode?.let { "  ·  ${it.name}" } ?: "")
+        val req = if (p.url != null && p.click == null) PlayRequest(title, d.url, directUrl = p.url, label = p.name)
+            else PlayRequest(title, epPage ?: d.url, episodeClick = if (epPage != null) null else episode?.click,
+                playerClick = p.click, playerFirst = i == 0, label = p.name)
+        nav.push(Screen.Player(req))
+    }
     Box(Modifier.fillMaxSize()) {
         // grande image de fond en haut, fondue dans la page
         Box(Modifier.fillMaxWidth().height(640.dp)) {
@@ -297,7 +313,7 @@ fun DetailScreen(nav: Nav, s: Screen.Detail) {
                     if (genres.isNotEmpty()) Text(genres.take(4).joinToString("  ·  "), color = C.Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
                     Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Pill("▶  Regarder", primary = true) { }
+                        Pill("▶  Regarder", primary = true) { players.firstOrNull()?.let { play(0, it) } }
                         Pill("+  Ma liste") { }
                     }
                     (d.synopsis ?: info?.overview)?.let {
@@ -338,8 +354,17 @@ fun DetailScreen(nav: Nav, s: Screen.Detail) {
                 }
             }
 
-            SectionTitle("Lecteurs")
-            Text("La lecture sur PC arrive à la prochaine étape (lecteur intégré avec bloqueur de pubs).", color = C.Dim, fontSize = 14.sp)
+            SectionTitle(if (d.langs.isNotEmpty()) "Lecteurs · ${episode?.name ?: ""}" else "Lecteurs")
+            if (players.isEmpty()) Text("Aucun lecteur trouvé sur la page.", color = C.Dim, fontSize = 14.sp)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                players.forEachIndexed { i, p -> Pill("▶  ${p.name}") { play(i, p) } }
+            }
+            if (vidora != null) {
+                SectionTitle("4K · VOSTFR")
+                Text("Audio original. Choisis les sous-titres français dans le lecteur (icône sous-titres / ⚙ en bas à droite).", color = C.Dim, fontSize = 14.sp)
+                Spacer(Modifier.height(12.dp))
+                Pill("▶  Lire en 4K · VOSTFR") { play(players.size, vidora) }
+            }
         }
     }
 }
