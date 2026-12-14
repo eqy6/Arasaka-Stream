@@ -63,6 +63,8 @@ class PlayerActivity : Activity() {
         private const val EXTRA_META = "meta"
         private const val EXTRA_SEEK = "seek"
         private const val EXTRA_PL_FIRST = "plFirst"
+        /** Domaines du lecteur Vidora (pas des pubs). */
+        private val VIDORA_HOSTS = listOf("vidora.ac", "hls.lol")
 
         /** Lecteur affiché en ce moment (commandes reçues du téléphone). */
         @Volatile var current: java.lang.ref.WeakReference<PlayerActivity>? = null
@@ -123,6 +125,7 @@ class PlayerActivity : Activity() {
     private var customCallback: WebChromeClient.CustomViewCallback? = null
 
     private var mode = MODE_VIDEO
+    private val isVidora by lazy { meta?.playerName == com.tvstream.app.data.Tmdb.VIDORA_NAME || Uri.parse(startUrl).host?.endsWith("vidora.ac") == true }
     private val isTv = com.tvstream.app.BuildConfig.IS_TV
     private var startUrl = ""
     private val allowedHosts = HashSet<String>()
@@ -242,6 +245,8 @@ class PlayerActivity : Activity() {
         if (mode == MODE_FRAME && referer != null) {
             // le lecteur est dans une iframe, avec la fiche comme page parente (Referer + contexte identiques au site)
             Uri.parse(startUrl).host?.let { h -> trustedHosts = trustedHosts + h; allowedHosts += h }
+            // Vidora : son serveur (hls.lol) fournit les sources et la vidéo, sinon « No streams found »
+            if (Uri.parse(startUrl).host?.endsWith("vidora.ac") == true) trustedHosts = trustedHosts + VIDORA_HOSTS
             mode = MODE_THEATER
             overlay.visibility = View.VISIBLE
             val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -269,7 +274,8 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             android.util.Log.i("TVStream", "VIDEO_OK mode=$mode")
             videoDetected = true
-            recordOutcome(true)
+            // Vidora : sa page a toujours une balise vidéo, même sans source → réussite seulement quand la vidéo avance
+            if (!isVidora) recordOutcome(true)
             ui.post {
                 if (playing) { cursor.shown = false; js("theater", 1) }
                 overlay.visibility = View.GONE
@@ -288,6 +294,7 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             if (pos != prevPos) { prevPos = pos; lastMoveAt = SystemClock.elapsedRealtime() }
             lastPos = pos; lastDur = dur
+            if (isVidora && pos > 1) recordOutcome(true)
             ui.post {
                 maybeSave(false)
                 // certains lecteurs ne signalent pas la fin : à 2 s de la fin d'un épisode, on lance le compte à rebours
@@ -325,14 +332,15 @@ class PlayerActivity : Activity() {
         fun onDead() {
             if (mode == MODE_PAGE) return
             android.util.Log.i("TVStream", "PLAYER_DEAD mode=$mode")
-            if (videoDetected || deadLink) return
+            if ((videoDetected && !isVidora) || deadLink) return
             deadLink = true
             // confirmation : toujours aucune vidéo 4 s plus tard → vraiment mort
             ui.postDelayed({
-                if (videoDetected) { deadLink = false; return@postDelayed }
+                if (videoDetected && !(isVidora && lastDur <= 0)) { deadLink = false; return@postDelayed }
                 recordOutcome(false)
-                toast("Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur")
-                ui.postDelayed({ if (!videoDetected) finish() }, 3500)
+                toast(if (isVidora) "Vidora n'a pas (encore) ce titre : choisis un autre lecteur"
+                    else "Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur")
+                ui.postDelayed({ if (!videoDetected || isVidora) finish() }, 3500)
             }, 4000)
         }
     }
@@ -397,6 +405,9 @@ class PlayerActivity : Activity() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val u = request.url.toString()
             if (AdBlocker.isBlocked(u, request.isForMainFrame)) return AdBlocker.emptyResponse()
+            // Vidora : vidéo et sous-titres viennent de nombreux serveurs (vidéo déguisée en .png) → pas de blocage strict,
+            // seulement la liste de pubs ci-dessus et les pop-ups / redirections
+            if (isVidora) return null
             if (mode != MODE_VIDEO && !request.isForMainFrame) {
                 // mode web / pilotage : iframes de lecteurs autorisées (et mémorisées), le reste tiers = pub
                 val host = request.url.host
@@ -621,7 +632,7 @@ class PlayerActivity : Activity() {
 
         val step = (14f + event.repeatCount * 6f).coerceAtMost(70f) * resources.displayMetrics.density / 2f
         when (code) {
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { js("toggle"); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (isVidora) remote("toggle", 0) else js("toggle"); return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { js("play"); return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { js("pause"); return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { js("seek", 30); return true }
@@ -701,6 +712,12 @@ class PlayerActivity : Activity() {
 
     /** Commande venue du téléphone (Caster). */
     fun remote(cmd: String, value: Int) {
+        // Vidora relance la vidéo si on la met en pause par script : vrai appui au centre, comme le doigt
+        val playingNow = SystemClock.elapsedRealtime() - lastMoveAt < 4500
+        if (isVidora && cmd in listOf("toggle", "pause", "play_")) {
+            if (cmd == "toggle" || (cmd == "pause" && playingNow) || (cmd == "play_" && !playingNow)) tap(root.width / 2f, root.height / 2f)
+            return
+        }
         when (cmd) {
             "stop" -> { maybeSave(true); finish() }
             "play_" -> js("play")
@@ -740,23 +757,11 @@ class PlayerActivity : Activity() {
         nextBox.visibility = View.VISIBLE
         ui.post(tickNext)
         scope.launch {
-            val nm = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { nextEpisodeMeta(m) } }.getOrNull()
+            val nm = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.tvstream.app.ui.nextEpisodeMeta(m) } }.getOrNull()
             if (nextState != 1) return@launch
             if (nm == null) { nextState = 2; nextBox.visibility = View.GONE; toast("Dernier épisode disponible"); return@launch }
             nextMeta = nm
         }
-    }
-
-    /** Épisode suivant, même langue, même lecteur (par nom) si possible. */
-    private suspend fun nextEpisodeMeta(m: WatchMeta): WatchMeta? {
-        val d = com.tvstream.app.data.Repository.detail(m.pageUrl)
-        val g = d.langs.firstOrNull { it.lang == m.lang } ?: d.langs.firstOrNull() ?: return null
-        val idx = m.episodeIndex + 1
-        val ep = g.episodes.getOrNull(idx) ?: return null
-        val plIdx = ep.players.indexOfFirst { it.name == m.playerName }.takeIf { it >= 0 }
-            ?: m.playerIndex.takeIf { it in ep.players.indices } ?: 0
-        val pl = ep.players.getOrNull(plIdx) ?: return null
-        return com.tvstream.app.ui.buildMeta(d, g, idx, ep, plIdx, pl, null)
     }
 
     private fun launchNext() {

@@ -1,5 +1,10 @@
 import java.util.Properties
 
+// réglages locaux (jamais publiés) : clé de signature, jeton TMDB
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -15,10 +20,12 @@ android {
         applicationId = "com.tvstream.app"
         minSdk = 28          // Android 9 : box opérateurs + Google TV
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 7
+        versionName = "1.4.0"
         // dépôt GitHub (public) dont les releases servent aux mises à jour automatiques
         buildConfigField("String", "UPDATE_REPO", "\"eqy6/arasaka\"")
+        // jeton TMDB (affiches, images, distribution) : dans local.properties, vide si absent
+        buildConfigField("String", "TMDB_TOKEN", "\"${localProps.getProperty("tmdb.token", "")}\"")
     }
 
     // Deux APK : TV (télécommande, menu à gauche) et téléphone (tactile, barre en bas)
@@ -40,9 +47,6 @@ android {
     // Clé de signature stable, rangée hors du dépôt (chemin dans local.properties : arasaka.keystore=...).
     // C'est la clé qui signait déjà les versions précédentes : les mises à jour s'installent par-dessus.
     // Sans ce réglage (autre PC), repli sur la clé debug de la machine.
-    val localProps = Properties().apply {
-        rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
-    }
     val keystorePath = localProps.getProperty("arasaka.keystore")?.takeIf { file(it).exists() }
     signingConfigs {
         if (keystorePath != null) create("arasaka") {

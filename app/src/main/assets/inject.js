@@ -234,8 +234,11 @@
   }, true);
 
   // Lien mort côté hébergeur (dans l'iframe du lecteur)
+  var NOSTREAM = /no streams found|couldn'?t find any working sources/i;
   function checkDead() {
     try {
+      // lecteurs qui affichent leur propre message d'échec par-dessus une balise vidéo vide (Vidora)
+      if (window.top !== window && document.body && NOSTREAM.test(document.body.innerText.slice(0, 2000))) { bridge('onDead'); return; }
       if (window.top === window || mainVideo()) return;
       // seulement la grande frame du lecteur (pas une petite iframe pub / cachée)
       if (window.innerWidth < 500 || window.innerHeight < 250) return;
@@ -288,7 +291,8 @@
     } catch (e) {}
   })();
 
-  function tick() { addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); bestQuality(); }
+  var ticks = 0;
+  function tick() { addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); bestQuality(); if (++ticks <= 60 && ticks % 4 === 0) checkDead(); }
   document.addEventListener('DOMContentLoaded', tick);
   window.addEventListener('load', tick);
   var n = 0, iv = setInterval(function () { tick(); if (++n > 600) clearInterval(iv); }, 1000);

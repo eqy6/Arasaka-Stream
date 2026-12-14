@@ -159,6 +159,8 @@ fun SettingsScreen() {
             var sharpen by remember { mutableStateOf(Prefs.sharpen) }
             Chip("Épisode suivant auto : ${if (autoNext) "oui" else "non"}", { autoNext = !autoNext; Prefs.autoNext = autoNext }, selected = autoNext)
             Chip("Image plus nette : ${if (sharpen) "oui" else "non"}", { sharpen = !sharpen; Prefs.sharpen = sharpen }, selected = sharpen)
+            var tmdb by remember { mutableStateOf(Prefs.tmdb) }
+            Chip("Images TMDB + Vidora 4K : ${if (tmdb) "oui" else "non"}", { tmdb = !tmdb; Prefs.tmdb = tmdb }, selected = tmdb)
         }
 
         Profiles.current?.let { prof ->

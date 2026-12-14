@@ -13,6 +13,7 @@ class App : Application(), ImageLoaderFactory {
         Prefs.init(this)
         com.tvstream.app.data.Profiles.init(this)
         com.tvstream.app.data.PlayerStats.init(this)
+        com.tvstream.app.data.Tmdb.init(this)
         com.tvstream.app.data.WebSearch.appContext = this
         Http.init(this)
         AdBlocker.init(this)

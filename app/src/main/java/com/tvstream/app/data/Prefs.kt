@@ -73,6 +73,11 @@ object Prefs {
         get() = sp.getBoolean("desktop_ua", false)
         set(v) = sp.edit().putBoolean("desktop_ua", v).apply()
 
+    /** Images, notes et distribution venant de TMDB (sinon : celles du site). */
+    var tmdb: Boolean
+        get() = sp.getBoolean("tmdb", true)
+        set(v) = sp.edit().putBoolean("tmdb", v).apply()
+
     /** Fin d'un épisode : compte à rebours puis épisode suivant. */
     var autoNext: Boolean
         get() = sp.getBoolean("auto_next", true)

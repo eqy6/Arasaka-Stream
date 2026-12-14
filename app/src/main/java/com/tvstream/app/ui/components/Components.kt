@@ -113,10 +113,13 @@ fun PosterCard(
         TextTile(item, onClick, modifier, focusRequester, requestInitialFocus, onFocused)
         return
     }
+    // affiche TMDB (plus nette) si connue, sinon celle du site en attendant
+    var poster by remember(item.url) { mutableStateOf(com.tvstream.app.data.Tmdb.cachedPoster(item) ?: item.poster) }
+    LaunchedEffect(item.url) { com.tvstream.app.data.Tmdb.poster(item)?.let { poster = it } }
     Column(modifier.width(width)) {
         TvFocusable(onClick, Modifier.width(width).height(width * 1.5f), focusRequester = focusRequester,
             requestInitialFocus = requestInitialFocus, onFocused = onFocused) {
-            AsyncImage(item.poster, item.title, contentScale = ContentScale.Crop,
+            AsyncImage(poster, item.title, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
             Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 item.badges.take(3).forEach { Badge(it) }

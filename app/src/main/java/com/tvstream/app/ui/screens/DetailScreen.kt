@@ -96,9 +96,10 @@ fun DetailScreen(entry: Entry, screen: Screen.Detail) {
 }
 
 @Composable
-private fun Backdrop(url: String) {
-    // style PS4 : affiche floutée sur tout l'écran, assombrie à gauche et vers le bas
-    AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.5f))
+private fun Backdrop(url: String, sharp: Boolean = false) {
+    // image de fond TMDB nette ; sinon (style PS4) affiche floutée, assombrie à gauche et vers le bas
+    if (sharp) AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.55f))
+    else AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.5f))
     Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to TvColors.Bg.copy(alpha = 0.95f), 1f to TvColors.Bg.copy(alpha = 0.35f))))
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color.Transparent, 0.9f to TvColors.Bg)))
 }
@@ -144,7 +145,11 @@ private fun DetailContent(entry: Entry, d: Detail) {
         try { epPlayers = Repository.detail(page).players } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         epLoading = false
     }
-    val players = epPlayers ?: if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
+    // TMDB : images, note, distribution, et numéro du titre pour le lecteur Vidora (4K VO + sous-titres)
+    val tm by androidx.compose.runtime.produceState<com.tvstream.app.data.Tmdb.Info?>(null, d.url) { value = com.tvstream.app.data.Tmdb.forDetail(d) }
+    val sitePlayers = epPlayers ?: if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
+    val vidora = com.tvstream.app.data.Tmdb.vidoraPlayer(tm, d, episode)
+    val players = if (vidora != null) sitePlayers + vidora else sitePlayers
     LaunchedEffect(focusPlayersTick, players.size) {
         if (focusPlayersTick > 0 && players.isNotEmpty()) runCatching { firstPlayerFocus.requestFocus() }
     }
@@ -300,10 +305,12 @@ private fun DetailContent(entry: Entry, d: Detail) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(bottom = 32.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)) {
             Box(Modifier.fillMaxWidth().height(400.dp)) {
-                AsyncImage(d.poster, null, contentScale = ContentScale.Crop,
+                val bg = tm?.backdrop
+                if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.6f))
+                else AsyncImage(d.poster, null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().blur(34.dp).alpha(0.5f))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.2f), 0.55f to Color.Transparent, 1f to TvColors.Bg)))
-                AsyncImage(d.poster, d.title, contentScale = ContentScale.Crop,
+                AsyncImage(tm?.poster ?: d.poster, d.title, contentScale = ContentScale.Crop,
                     modifier = Modifier.align(Alignment.Center).statusBarsPadding().padding(top = 30.dp).width(210.dp).height(315.dp)
                         .shadow(30.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(TvColors.SurfaceHi))
             }
@@ -311,6 +318,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 Text(d.title, style = MaterialTheme.typography.headlineSmall, color = TvColors.Text, textAlign = TextAlign.Center)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (filmSeen) SeenBadge()
+                    tm?.let { RatingBadge(it.rating) }
                     d.badges.take(3).forEach { Badge(it) }
                     val meta = listOfNotNull(d.year, d.duration).joinToString("  •  ")
                     if (meta.isNotEmpty()) Text(meta, color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium)
@@ -335,9 +343,15 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
                 CastPicker { picker = false }
             }
-            d.synopsis?.let {
+            (d.synopsis ?: tm?.overview)?.let {
                 Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp))
+            }
+            tm?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
+                androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(cast.size) { i -> CastItem(cast[i], 64.dp) }
+                }
             }
             d.info.take(4).forEach { (k, value) ->
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp)) {
@@ -357,7 +371,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
         if (entry.focusKey == null && (prog != null || d.langs.isEmpty())) { kotlinx.coroutines.delay(350); scroll.animateScrollTo(0) }
     }
     Box(Modifier.fillMaxSize()) {
-        d.poster?.let { Backdrop(it) }
+        (tm?.backdrop ?: d.poster)?.let { Backdrop(it, sharp = tm?.backdrop != null) }
         val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
         val headerFr = remember { androidx.compose.ui.focus.FocusRequester() }
         val upScope = rememberCoroutineScope()
@@ -386,18 +400,23 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 .focusable()
                 .padding(12.dp)) {
                 AsyncImage(
-                    d.poster, d.title, contentScale = ContentScale.Crop,
+                    tm?.poster ?: d.poster, d.title, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(190.dp).height(285.dp).shadow(24.dp, RoundedCornerShape(14.dp))
                         .clip(RoundedCornerShape(14.dp)).background(TvColors.SurfaceHi)
                 )
                 Spacer(Modifier.width(34.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(d.title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = Color.White,
+                    // logo du titre (TMDB) comme sur les plateformes ; sinon le titre en texte
+                    val logo = tm?.logo
+                    if (logo != null) AsyncImage(logo, d.title, contentScale = ContentScale.Fit, alignment = Alignment.CenterStart,
+                        modifier = Modifier.height(96.dp).fillMaxWidth(0.6f))
+                    else Text(d.title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = Color.White,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         val meta = listOfNotNull(d.year, d.duration,
                             d.langs.firstOrNull()?.let { "${it.episodes.size} épisodes" }).joinToString("  ·  ")
                         if (meta.isNotEmpty()) Text(meta, color = TvColors.Text, style = MaterialTheme.typography.titleMedium)
+                        tm?.let { RatingBadge(it.rating) }
                         if (filmSeen) SeenBadge()
                         d.badges.take(3).forEach { Badge(it) }
                     }
@@ -406,9 +425,14 @@ private fun DetailContent(entry: Entry, d: Detail) {
                             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                     }
                     QualityRow(d, Modifier.padding(top = 10.dp))
-                    d.synopsis?.let {
+                    (d.synopsis ?: tm?.overview)?.let {
                         Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.padding(top = 12.dp).fillMaxWidth(0.95f))
+                    }
+                    tm?.cast?.takeIf { it.isNotEmpty() }?.let { cast ->
+                        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            cast.take(8).forEach { CastItem(it, 58.dp) }
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     d.info.take(2).forEach { (k, value) ->
@@ -426,6 +450,29 @@ private fun DetailContent(entry: Entry, d: Detail) {
 }
 
 private val rowPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp)
+
+/** Note TMDB (★ 7,8). */
+@Composable
+private fun RatingBadge(r: Double) {
+    if (r <= 0) return
+    Text("★ " + String.format(java.util.Locale.FRANCE, "%.1f", r), color = Color(0xFFFFC94D), fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 7.dp, vertical = 2.dp))
+}
+
+/** Acteur : photo ronde, nom, rôle. */
+@Composable
+private fun CastItem(p: com.tvstream.app.data.Tmdb.Person, size: androidx.compose.ui.unit.Dp) {
+    Column(Modifier.width(size + 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        AsyncImage(p.photo, p.name, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(TvColors.SurfaceHi))
+        Text(p.name, color = TvColors.Text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
+        p.character?.let {
+            Text(it, color = TvColors.TextDim, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        }
+    }
+}
 
 /** Qualité de la vidéo (« HDLight », « 1080p »…) et version (« TrueFrench », « VOSTFR »…) lues sur la fiche. */
 @Composable

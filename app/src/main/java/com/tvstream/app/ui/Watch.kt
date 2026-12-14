@@ -43,14 +43,27 @@ suspend fun resumeProgress(
     launch: suspend (WatchMeta, Double) -> Unit = { m, seek -> PlayerActivity.startWatch(ctx, m, seek) },
 ): Boolean {
     if (!p.completed) { launch(p.meta, p.position); return true }
-    val d = runCatching { Repository.detail(p.meta.pageUrl) }.getOrNull() ?: return false
-    val g = d.langs.firstOrNull { it.lang == p.meta.lang } ?: d.langs.firstOrNull() ?: return false
-    val idx = p.meta.episodeIndex + 1
-    val next = g.episodes.getOrNull(idx) ?: return false
-    val plIdx = p.meta.playerIndex.takeIf { it in next.players.indices } ?: 0
-    val pl = next.players.getOrNull(plIdx) ?: return false
-    launch(buildMeta(d, g, idx, next, plIdx, pl, null), 0.0)
+    val next = runCatching { nextEpisodeMeta(p.meta) }.getOrNull() ?: return false
+    launch(next, 0.0)
     return true
+}
+
+/** Épisode suivant, même langue, même lecteur (par nom ; Vidora reste Vidora) si possible. */
+suspend fun nextEpisodeMeta(m: WatchMeta): WatchMeta? {
+    val d = Repository.detail(m.pageUrl)
+    val g = d.langs.firstOrNull { it.lang == m.lang } ?: d.langs.firstOrNull() ?: return null
+    val idx = m.episodeIndex + 1
+    val ep = g.episodes.getOrNull(idx) ?: return null
+    if (m.playerName == com.tvstream.app.data.Tmdb.VIDORA_NAME) {
+        val info = com.tvstream.app.data.Tmdb.forDetail(d)
+        com.tvstream.app.data.Tmdb.vidoraPlayer(info, d, ep)?.let { return buildMeta(d, g, idx, ep, m.playerIndex, it, null) }
+    }
+    // lecteurs de l'épisode : sur la fiche, ou sur la page de l'épisode
+    val players = ep.players.ifEmpty { ep.pageUrl?.let { runCatching { Repository.detail(it).players }.getOrNull() } ?: emptyList() }
+    val plIdx = players.indexOfFirst { it.name == m.playerName }.takeIf { it >= 0 }
+        ?: m.playerIndex.takeIf { it in players.indices } ?: 0
+    val pl = players.getOrNull(plIdx) ?: return null
+    return buildMeta(d, g, idx, ep, plIdx, pl, ep.pageUrl?.takeIf { ep.players.isEmpty() })
 }
 
 fun fmtTime(sec: Double): String {
