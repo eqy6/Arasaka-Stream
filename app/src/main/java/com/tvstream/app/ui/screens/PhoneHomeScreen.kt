@@ -160,7 +160,11 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
                         )
                     }
             ) {
-                AsyncImage(it.poster, null, contentScale = ContentScale.Crop,
+                // image de fond TMDB (légèrement floutée derrière l'affiche) ; sinon l'affiche très floutée
+                val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
+                if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().blur(6.dp, BlurredEdgeTreatment.Unbounded).alpha(0.6f))
+                else AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().blur(40.dp, BlurredEdgeTreatment.Unbounded).alpha(0.6f))
                 // haut assombri pour la lisibilité du logo
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.55f), 0.25f to Color.Transparent)))
@@ -175,7 +179,7 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
             // (sinon la boîte du fondu prend la largeur du plus long titre et aligne à gauche → décalage puis saut)
             Crossfade(item, Modifier.fillMaxWidth(), animationSpec = tween(500), label = "phoneHeroPoster") { it ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AsyncImage(it.poster, it.title, contentScale = ContentScale.Crop,
+                    AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), it.title, contentScale = ContentScale.Crop,
                         modifier = Modifier.padding(top = 10.dp).width(200.dp).height(300.dp)
                             .shadow(28.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
                             .background(TvColors.Surface)

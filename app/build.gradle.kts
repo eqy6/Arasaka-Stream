@@ -20,8 +20,8 @@ android {
         applicationId = "com.tvstream.app"
         minSdk = 28          // Android 9 : box opérateurs + Google TV
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.4.1"
         // dépôt GitHub (public) dont les releases servent aux mises à jour automatiques
         buildConfigField("String", "UPDATE_REPO", "\"eqy6/arasaka\"")
         // jeton TMDB (affiches, images, distribution) : dans local.properties, vide si absent

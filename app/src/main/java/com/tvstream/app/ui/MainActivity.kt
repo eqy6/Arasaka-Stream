@@ -154,9 +154,6 @@ private fun AppRoot() {
                     )
                 }
             }
-            // téléphone : voile sous l'heure / la batterie (le contenu qui défile ne passe plus dessous en clair)
-            if (!isTv) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(TvColors.Bg.copy(alpha = 0.92f), TvColors.Bg.copy(alpha = 0.6f)))))
             // mise à jour disponible (GitHub) : fenêtre par-dessus tout
             com.tvstream.app.ui.components.UpdateDialog()
         }

@@ -113,9 +113,7 @@ fun PosterCard(
         TextTile(item, onClick, modifier, focusRequester, requestInitialFocus, onFocused)
         return
     }
-    // affiche TMDB (plus nette) si connue, sinon celle du site en attendant
-    var poster by remember(item.url) { mutableStateOf(com.tvstream.app.data.Tmdb.cachedPoster(item) ?: item.poster) }
-    LaunchedEffect(item.url) { com.tvstream.app.data.Tmdb.poster(item)?.let { poster = it } }
+    val poster = rememberPoster(item)
     Column(modifier.width(width)) {
         TvFocusable(onClick, Modifier.width(width).height(width * 1.5f), focusRequester = focusRequester,
             requestInitialFocus = requestInitialFocus, onFocused = onFocused) {
@@ -136,6 +134,27 @@ fun PosterCard(
             Text(it, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/**
+ * Affiche d'un titre : celle de TMDB (nette) dès qu'elle est connue. Tant que TMDB n'a pas répondu
+ * la première fois, cadre vide plutôt que l'image du site (sinon elle s'affichait puis changeait).
+ */
+@Composable
+fun rememberPoster(item: MediaItem): String? {
+    val known = remember(item.url) { com.tvstream.app.data.Tmdb.cachedPosterState(item.url) }
+    var p by remember(item.url) { mutableStateOf(if (known == null) null else known.ifEmpty { item.poster }) }
+    if (known == null) LaunchedEffect(item.url) { p = com.tvstream.app.data.Tmdb.poster(item) ?: item.poster }
+    return p
+}
+
+/** Infos TMDB d'un titre du site (fiche en cache), null tant qu'elles ne sont pas là. */
+@Composable
+fun rememberTmdbInfo(url: String): com.tvstream.app.data.Tmdb.Info? {
+    val info by androidx.compose.runtime.produceState<com.tvstream.app.data.Tmdb.Info?>(null, url) {
+        value = runCatching { com.tvstream.app.data.Tmdb.forDetail(com.tvstream.app.data.Repository.detail(url)) }.getOrNull()
+    }
+    return info
 }
 
 @Composable
@@ -182,7 +201,7 @@ fun ResumeCard(
     val cw = com.tvstream.app.ui.LocalDims.current.cardW
     Column(Modifier.width(cw)) {
         TvFocusable(onClick, Modifier.width(cw).height(cw * 1.5f), requestInitialFocus = requestInitialFocus, onFocused = onFocused) {
-            AsyncImage(item.poster, item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
+            AsyncImage(rememberPoster(item), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("▶", style = MaterialTheme.typography.headlineLarge, color = Color.White,
                     modifier = Modifier.clip(RoundedCornerShape(30.dp)).background(Color(0x99000000)).padding(horizontal = 18.dp, vertical = 6.dp))

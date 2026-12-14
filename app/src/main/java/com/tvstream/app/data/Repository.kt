@@ -192,8 +192,50 @@ object Repository {
         acquire(); try { return block() } finally { release() }
     }
 
-    suspend fun detail(url: String): Detail = cached("detail|$url") {
-        val (final, html) = Http.get(url, Prefs.baseUrl)
-        SiteParser.parseDetail(html, final)
+    suspend fun detail(url: String): Detail {
+        val d = cached("detail|$url") {
+            val (final, html) = Http.get(url, Prefs.baseUrl)
+            SiteParser.parseDetail(html, final)
+        }
+        if (!(isAnime(d.url) && d.langs.size == 1)) return d
+        // animé : réunir VF + VOSTFR (une fois, puis en cache)
+        (cache.get("detail+|$url") as? Detail)?.let { return it }
+        return withOtherVersion(d).also { cache.put("detail+|$url", it) }
+    }
+
+    private val VERSION_WORDS = Regex("""(?i)\b(vostfr|vf|french)\b""")
+
+    private fun normTitle(t: String) = java.text.Normalizer.normalize(
+        t.lowercase().substringBefore(" en streaming").replace(VERSION_WORDS, " "), java.text.Normalizer.Form.NFD,
+    ).replace(Regex("""\p{M}+"""), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /**
+     * french-anime : la VF et la VOSTFR d'un animé sont deux pages séparées. On cherche l'autre version
+     * (même titre) et on réunit les deux langues sur la fiche. Adresses trouvées gardées sur l'appareil.
+     */
+    private suspend fun withOtherVersion(d: Detail): Detail {
+        val have = d.langs.first().lang
+        val key = "sibling|${d.url}"
+        val urls: List<String> = Prefs.getString(key)?.split('\n')?.filter { it.isNotEmpty() } ?: run {
+            val want = normTitle(d.title)
+            val res = runCatching {
+                kotlinx.coroutines.withTimeout(20_000) { searchOn(Prefs.animeBaseUrl, d.title.replace(VERSION_WORDS, " ").trim()) }
+            }
+            val found = res.getOrNull()?.items.orEmpty().filter { it.url != d.url && normTitle(it.title) == want }.map { it.url }.take(3)
+            if (res.isSuccess) Prefs.putString(key, found.joinToString("\n"))   // pas de réseau : on réessaiera
+            found
+        }
+        val extra = urls.mapNotNull { u ->
+            runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val (f, h) = Http.get(u, Prefs.animeBaseUrl)
+                    SiteParser.parseDetail(h, f).langs.singleOrNull()
+                }
+            }.onFailure { android.util.Log.w("TVStream", "autre version $u : $it") }.getOrNull()?.takeIf { it.lang != have }
+        }.distinctBy { it.lang }
+        android.util.Log.i("TVStream", "autre version de ${d.url} : $urls → ${extra.map { it.lang }}")
+        if (extra.isEmpty()) return d
+        val langs = (d.langs + extra).sortedBy { if (it.lang == "VOSTFR") 0 else if (it.lang == "VF") 1 else 2 }
+        return d.copy(langs = langs, badges = (d.badges + extra.map { it.lang }).distinct().take(4))
     }
 }

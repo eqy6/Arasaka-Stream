@@ -95,6 +95,9 @@ object Prefs {
 
     fun bump() { version++ }
 
+    fun getString(key: String): String? = sp.getString(key, null)
+    fun putString(key: String, value: String) = sp.edit().putString(key, value).apply()
+
     fun cachedPoster(url: String): String? = sp.getString("poster|$url", null)
     fun cachePoster(url: String, poster: String) = sp.edit().putString("poster|$url", poster).apply()
 

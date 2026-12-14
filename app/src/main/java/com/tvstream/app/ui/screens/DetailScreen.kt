@@ -84,7 +84,8 @@ fun DetailScreen(entry: Entry, screen: Screen.Detail) {
     val (state, retry) = rememberLoad(entry, "detail|${screen.url}") { Repository.detail(screen.url) }
     when (state) {
         Load.Loading -> Box(Modifier.fillMaxSize()) {
-            screen.poster?.let { Backdrop(it) }
+            // pendant le chargement : pas l'image du site (elle était remplacée par celle de TMDB juste après)
+            if (!com.tvstream.app.data.Tmdb.enabled) screen.poster?.let { Backdrop(it) }
             Loading()
         }
         is Load.Error -> ErrorView(state.message, listOf(
@@ -146,10 +147,17 @@ private fun DetailContent(entry: Entry, d: Detail) {
         epLoading = false
     }
     // TMDB : images, note, distribution, et numéro du titre pour le lecteur Vidora (4K VO + sous-titres)
-    val tm by androidx.compose.runtime.produceState<com.tvstream.app.data.Tmdb.Info?>(null, d.url) { value = com.tvstream.app.data.Tmdb.forDetail(d) }
+    var tmDone by remember(d.url) { mutableStateOf(!com.tvstream.app.data.Tmdb.enabled) }
+    val tm by androidx.compose.runtime.produceState<com.tvstream.app.data.Tmdb.Info?>(null, d.url) {
+        value = kotlinx.coroutines.withTimeoutOrNull(5000) { com.tvstream.app.data.Tmdb.forDetail(d) }; tmDone = true
+    }
+    // images : celles de TMDB ; tant qu'il n'a pas répondu, rien (pas de flash de l'image du site), puis repli sur le site
+    val posterImg = if (tmDone) tm?.poster ?: d.poster else com.tvstream.app.data.Tmdb.cachedPosterState(d.url)?.ifEmpty { d.poster }
+    val backImg = if (tmDone) tm?.backdrop ?: d.poster else null
     val sitePlayers = epPlayers ?: if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
+    // Vidora (4K, VO + sous-titres) : dans sa propre section, pas mélangé aux lecteurs du site
     val vidora = com.tvstream.app.data.Tmdb.vidoraPlayer(tm, d, episode)
-    val players = if (vidora != null) sitePlayers + vidora else sitePlayers
+    val players = sitePlayers
     LaunchedEffect(focusPlayersTick, players.size) {
         if (focusPlayersTick > 0 && players.isNotEmpty()) runCatching { firstPlayerFocus.requestFocus() }
     }
@@ -259,6 +267,18 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     }
                 }
 
+                // ---- 4K VOSTFR (Vidora)
+                if (vidora != null) {
+                    RowTitle("4K · VOSTFR")
+                    Text("Audio original. Choisis les sous-titres français dans le lecteur (icône sous-titres / ⚙ en bas à droite).",
+                        color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 4.dp))
+                    Row(Modifier.padding(rowPadding)) {
+                        val key = "vidora"
+                        Chip("▶  Lire en 4K · VOSTFR", { play(players.size, vidora) },
+                            requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key })
+                    }
+                }
+
                 // ---- Saisons
                 if (d.seasons.isNotEmpty()) {
                     RowTitle("Saisons")
@@ -307,10 +327,10 @@ private fun DetailContent(entry: Entry, d: Detail) {
             Box(Modifier.fillMaxWidth().height(400.dp)) {
                 val bg = tm?.backdrop
                 if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.6f))
-                else AsyncImage(d.poster, null, contentScale = ContentScale.Crop,
+                else if (backImg != null) AsyncImage(backImg, null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().blur(34.dp).alpha(0.5f))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.2f), 0.55f to Color.Transparent, 1f to TvColors.Bg)))
-                AsyncImage(tm?.poster ?: d.poster, d.title, contentScale = ContentScale.Crop,
+                AsyncImage(posterImg, d.title, contentScale = ContentScale.Crop,
                     modifier = Modifier.align(Alignment.Center).statusBarsPadding().padding(top = 30.dp).width(210.dp).height(315.dp)
                         .shadow(30.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(TvColors.SurfaceHi))
             }
@@ -371,7 +391,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
         if (entry.focusKey == null && (prog != null || d.langs.isEmpty())) { kotlinx.coroutines.delay(350); scroll.animateScrollTo(0) }
     }
     Box(Modifier.fillMaxSize()) {
-        (tm?.backdrop ?: d.poster)?.let { Backdrop(it, sharp = tm?.backdrop != null) }
+        backImg?.let { Backdrop(it, sharp = tm?.backdrop != null) }
         val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
         val headerFr = remember { androidx.compose.ui.focus.FocusRequester() }
         val upScope = rememberCoroutineScope()
@@ -400,7 +420,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 .focusable()
                 .padding(12.dp)) {
                 AsyncImage(
-                    tm?.poster ?: d.poster, d.title, contentScale = ContentScale.Crop,
+                    posterImg, d.title, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(190.dp).height(285.dp).shadow(24.dp, RoundedCornerShape(14.dp))
                         .clip(RoundedCornerShape(14.dp)).background(TvColors.SurfaceHi)
                 )

@@ -186,7 +186,10 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
         // fond (style PS4) : affiche floutée sur toute la largeur, assombrie à gauche et en bas
         androidx.compose.animation.Crossfade(item, animationSpec = androidx.compose.animation.core.tween(900), label = "heroBg") { it ->
             Box(Modifier.fillMaxSize()) {
-                AsyncImage(it.poster, null, contentScale = ContentScale.Crop,
+                // image de fond TMDB nette ; sinon affiche floutée
+                val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
+                if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.7f))
+                else AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), null, contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.62f))
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to TvColors.Bg.copy(alpha = 0.92f), 0.68f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.5f to Color.Transparent, 1f to TvColors.Bg)))
@@ -195,7 +198,7 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
         Row(Modifier.fillMaxSize().padding(start = 40.dp, top = top + 10.dp, end = 40.dp)) {
             // affiche entière à gauche
             androidx.compose.animation.Crossfade(item, animationSpec = androidx.compose.animation.core.tween(600), label = "heroPoster") { it ->
-                AsyncImage(it.poster, it.title, contentScale = ContentScale.Crop,
+                AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), it.title, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(150.dp).height(225.dp).shadow(22.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
                         .background(TvColors.SurfaceHi))
             }

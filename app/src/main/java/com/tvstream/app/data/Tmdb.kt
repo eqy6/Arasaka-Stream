@@ -157,6 +157,9 @@ object Tmdb {
     }
 
     // ------------------------------------------------------------ affiches des listes
+    /** État de l'affiche sur l'appareil : URL TMDB, "" = pas de correspondance (garder le site), null = pas encore cherché. */
+    fun cachedPosterState(url: String): String? = if (!enabled) "" else sp.getString("p|$url", null)?.let { if (it == "-") "" else it }
+
     /** Affiche déjà connue sur l'appareil (instantané, pas de réseau). */
     fun cachedPoster(item: MediaItem): String? = if (!enabled) null else sp.getString("p|${item.url}", null)?.takeIf { it != "-" }
 

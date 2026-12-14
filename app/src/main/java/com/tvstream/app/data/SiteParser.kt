@@ -657,7 +657,13 @@ object SiteParser {
         }.distinctBy { it.number }.sortedBy { it.number }.toList()
         if (eps.isEmpty()) return null
         val html = doc.outerHtml()
+        // champ « Version : FRENCH / VOSTFR » de la fiche (le plus fiable : les pages /exclue/ ne le disent pas dans l'adresse)
+        val version = doc.select(Q("li")).firstOrNull { li ->
+            li.children().firstOrNull()?.text()?.trim()?.lowercase()?.startsWith("version") == true
+        }?.children()?.getOrNull(1)?.text()?.trim()?.uppercase()
         val lang = when {
+            version != null && (version.startsWith("FRENCH") || version == "VF" || version.startsWith("VFF") || version.startsWith("TRUEFRENCH")) -> "VF"
+            version != null && version.startsWith("VOST") -> "VOSTFR"
             Regex("(?i)/animes?-vf/").containsMatchIn(url) -> "VF"
             Regex("(?i)/animes?-vostfr/").containsMatchIn(url) -> "VOSTFR"
             Regex("""(?i)Animes VF\b""").containsMatchIn(html) && !Regex("(?i)Animes VOSTFR").containsMatchIn(html) -> "VF"
