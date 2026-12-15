@@ -122,6 +122,8 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }   // relance le minuteur après un balayage
     LaunchedEffect(items, tick) {
         while (true) {
+            // un film est en cours : le bandeau ne travaille plus derrière
+            if (com.tvstream.app.player.PlayerActivity.current?.get() != null) { kotlinx.coroutines.delay(3_000); continue }
             kotlinx.coroutines.delay(4_000)
             runCatching { Repository.detail(items[(idx + 1) % items.size].url) }   // titre suivant prêt d'avance
             kotlinx.coroutines.delay(3_000); idx = (idx + 1) % items.size

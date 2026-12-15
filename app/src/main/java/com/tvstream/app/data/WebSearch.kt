@@ -123,6 +123,9 @@ object WebSearch {
         return w
     }
 
+    /** Lecture d'une vidéo : libère les pages préparées (mémoire et processeur pour le film). */
+    fun releaseAll() = main.post { warms.keys.toList().forEach { b -> if (locks[b]?.isLocked != true) destroy(b) } }
+
     private fun destroy(base: String) {
         warms.remove(base)?.let { main.removeCallbacks(it.kill); it.web.stopLoading(); it.web.destroy() }
     }

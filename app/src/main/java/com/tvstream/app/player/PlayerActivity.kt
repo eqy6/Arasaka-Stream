@@ -140,7 +140,7 @@ class PlayerActivity : Activity() {
     private val hideCursor = Runnable { if (playing && videoDetected) cursor.shown = false }
     private val hideHint = Runnable { hint.visibility = View.GONE }
 
-    private val injectJs by lazy { "window.__tvEnhance=${Prefs.sharpen};" + assets.open("inject.js").bufferedReader().use { it.readText() } }
+    private val injectJs by lazy { "window.__tvEnhance=${Prefs.sharpen};window.__tvIsTv=$isTv;" + assets.open("inject.js").bufferedReader().use { it.readText() } }
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.SupervisorJob())
 
     /** Plein écran total : sous l'encoche / la caméra et sans barres système (sinon la vidéo est décalée). */
@@ -169,6 +169,14 @@ class PlayerActivity : Activity() {
 
         startUrl = intent.getStringExtra(EXTRA_URL) ?: return finish()
         current = java.lang.ref.WeakReference(this)
+        // toute la TV pour le film : pages de recherche préparées libérées, Wi-Fi sans économie d'énergie
+        com.tvstream.app.data.WebSearch.releaseAll()
+        wifiLock = runCatching {
+            @Suppress("DEPRECATION")
+            (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+                .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "arasaka:lecture")
+                .apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
         mode = intent.getIntExtra(EXTRA_MODE, MODE_VIDEO)
         pageUrl = startUrl
         val referer = intent.getStringExtra(EXTRA_REFERER)
@@ -185,7 +193,7 @@ class PlayerActivity : Activity() {
             setBackgroundColor(0xCC000000.toInt()); setPadding(32, 18, 32, 18)
             text = when {
                 !isTv -> "Touche la vidéo pour lire / mettre en pause · Retour pour quitter"
-                mode != MODE_WEB -> "OK : lecture/pause · ◀ ▶ : ±10 s · ▲ ▼ : curseur · Retour : quitter"
+                mode != MODE_WEB -> "OK : lecture/pause · ◀ ▶ : ±10 s · ▼ : boutons du lecteur (qualité, sous-titres…) · Retour : quitter"
                 else -> "Flèches : curseur · OK : clic · Retour : page précédente"
             }
         }
@@ -232,6 +240,7 @@ class PlayerActivity : Activity() {
             androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(web.settings, emptySet())
         }
         web.isFocusable = true
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         web.addJavascriptInterface(Bridge(), "TvBridge")
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -309,6 +318,24 @@ class PlayerActivity : Activity() {
                 val k = if (cssWidth > 0) web.width / cssWidth else 1.0
                 android.util.Log.i("TVStream", "tap natif css=($x,$y) → (${x * k},${y * k})")
                 tap((x * k).toFloat(), (y * k).toFloat())
+            }
+        }
+
+        /** Navigation à la télécommande : élément entouré (survol), bouton validé (clic), début / fin. */
+        @JavascriptInterface
+        fun onNav(type: String, x: Double, y: Double, cssWidth: Double) {
+            ui.post {
+                val k = if (cssWidth > 0) web.width / cssWidth else 1.0
+                val px = (x * k).toFloat(); val py = (y * k).toFloat()
+                if (type != "focus") android.util.Log.i("TVStream", "NAV $type ($px,$py)")
+                when (type) {
+                    "on" -> { navAsked = false; navOn = true; ui.removeCallbacks(navAlive); ui.postDelayed(navAlive, 1000) }
+                    "focus" -> if (navOn) { navX = px; navY = py; hover(px, py) }
+                    "click" -> if (navOn) { hover(px, py); tap(px, py) }
+                    "toggle" -> if (navOn) tap(root.width / 2f, root.height / 2f)      // lecture / pause, comme OK
+                    "off" -> navEnd()
+                    "none" -> if (navAsked) { navAsked = false; moveCursor(0f, 1f) }
+                }
             }
         }
 
@@ -630,6 +657,18 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_BACK -> { if (event.repeatCount == 0) cancelNext(); return true }
         }
 
+        if (navOn) {
+            navLast = SystemClock.elapsedRealtime()
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_UP -> { js("navMove", 0); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { js("navMove", 1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { js("navMove", 2); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { js("navMove", 3); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (event.repeatCount == 0) js("navOk"); return true }
+                KeyEvent.KEYCODE_BACK -> { if (event.repeatCount == 0) js("navBack"); return true }
+            }
+        }
+
         val step = (14f + event.repeatCount * 6f).coerceAtMost(70f) * resources.displayMetrics.density / 2f
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (isVidora) remote("toggle", 0) else js("toggle"); return true }
@@ -656,6 +695,11 @@ class PlayerActivity : Activity() {
             }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 val dir = if (code == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                if (isTv && playing && videoDetected && !cursor.shown) {
+                    navLast = SystemClock.elapsedRealtime()
+                    if (event.repeatCount == 0) navStart()
+                    return true
+                }
                 moveCursor(0f, dir * step); return true
             }
             KeyEvent.KEYCODE_BACK -> {
@@ -670,6 +714,46 @@ class PlayerActivity : Activity() {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    // ------------------------------------------------------------ télécommande : de bouton en bouton dans le lecteur
+    private var navOn = false
+    private var navAsked = false
+    private var navX = 0f
+    private var navY = 0f
+    private var navLast = 0L
+    private var hoverFlip = false
+
+    /** Les lecteurs cachent leurs boutons sans mouvement : petit survol régulier tant qu'on navigue ; arrêt après 12 s sans touche. */
+    private val navAlive = object : Runnable {
+        override fun run() {
+            if (!navOn) return
+            if (SystemClock.elapsedRealtime() - navLast > 12_000) { js("navOff"); navEnd(); return }
+            hoverFlip = !hoverFlip
+            hover(navX + (if (hoverFlip) 1f else 0f), navY)
+            ui.postDelayed(this, 1000)
+        }
+    }
+
+    private fun navEnd() { navOn = false; navAsked = false; ui.removeCallbacks(navAlive) }
+
+    private fun navStart() {
+        if (navAsked) return
+        navAsked = true
+        // fait apparaître les boutons, puis la page choisit le premier
+        hover(root.width / 2f, root.height / 2f); hover(root.width / 2f + 12f, root.height / 2f + 12f)
+        ui.postDelayed({ js("navOn") }, 250)
+        // lecteur sans boutons reconnus : curseur, comme avant
+        ui.postDelayed({ if (navAsked && !navOn) { navAsked = false; moveCursor(0f, 1f) } }, 2500)
+    }
+
+    private fun hover(x: Float, y: Float) {
+        val t = SystemClock.uptimeMillis()
+        val pp = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE })
+        val pc = arrayOf(MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 0f; size = 1f })
+        val e = MotionEvent.obtain(t, t, MotionEvent.ACTION_HOVER_MOVE, 1, pp, pc, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0)
+        (customView ?: web).dispatchGenericMotionEvent(e)
+        e.recycle()
     }
 
     private fun moveCursor(dx: Float, dy: Float) {
@@ -779,7 +863,10 @@ class PlayerActivity : Activity() {
         ui.removeCallbacks(tickNext)
     }
 
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
     override fun onDestroy() {
+        runCatching { wifiLock?.release() }
         scope.cancel()
         if (current?.get() === this) current = null
         ui.removeCallbacksAndMessages(null)

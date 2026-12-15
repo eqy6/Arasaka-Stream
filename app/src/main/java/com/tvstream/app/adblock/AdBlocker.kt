@@ -65,6 +65,8 @@ object AdBlocker {
         // bibliothèques de lecteurs vidéo
         "jwpcdn.com", "jwplatform.com", "jwplayer.com", "zencdn.net", "videojs.com", "plyr.io",
         "fluidplayer.com", "clappr.io", "flowplayer.com", "flowplayer.org", "hlsjs.video-dev.org",
+        // Swish y range les morceaux du film (adresses « ad-site… » qui ressemblent à de la pub)
+        "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com",
     )
 
     private fun isCdn(h: String) = cdnAllow.any { h == it || h.endsWith(".$it") }

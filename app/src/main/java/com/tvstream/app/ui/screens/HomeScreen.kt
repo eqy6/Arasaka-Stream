@@ -164,6 +164,8 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
     // défile en continu (les boutons agissent toujours sur le titre affiché)
     LaunchedEffect(items) {
         while (true) {
+            // un film est en cours : le bandeau ne travaille plus derrière
+            if (com.tvstream.app.player.PlayerActivity.current?.get() != null) { kotlinx.coroutines.delay(3_000); continue }
             // fiche du titre suivant préparée pendant l'affichage du titre courant → infos tout de suite
             kotlinx.coroutines.delay(5_000)
             runCatching { Repository.detail(items[(idx + 1) % items.size].url) }
