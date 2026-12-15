@@ -24,6 +24,7 @@ sourceSets.main {
         "com/tvstream/app/data/Models.kt",
         "com/tvstream/app/data/SearchSort.kt",
         "com/tvstream/app/data/Tmdb.kt",
+        "com/tvstream/app/data/Profiles.kt",
         "com/tvstream/desktop/**",
         "com/tvstream/app/adblock/AdBlockerPc.kt",   // version PC du bloqueur (desktop/src/main/kotlin)
     )
@@ -39,6 +40,7 @@ dependencies {
     implementation(libs.json)
     implementation(libs.coil3.compose)
     implementation(libs.coil3.network.okhttp)
+    implementation("net.java.dev.jna:jna-platform:5.15.0")   // fenêtre du lecteur intégrée dans l'app (Windows)
 }
 
 compose.desktop {

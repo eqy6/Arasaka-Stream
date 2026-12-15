@@ -85,20 +85,37 @@ sealed interface Screen {
     data object WatchList : Screen
     data object Settings : Screen
     data class Player(val req: PlayRequest) : Screen
+    data object Profiles : Screen
+    data class EditProfile(val id: String?) : Screen
+}
+
+/** Fenêtre principale : plein écran pendant la lecture (barre latérale et barre du lecteur cachées). */
+object AppWindow {
+    var state: androidx.compose.ui.window.WindowState? = null
+    var fullscreen by androidx.compose.runtime.mutableStateOf(false)
+        private set
+    fun goFullscreen(on: Boolean) {
+        if (fullscreen == on) return
+        fullscreen = on
+        state?.placement = if (on) WindowPlacement.Fullscreen else WindowPlacement.Maximized
+    }
 }
 
 class Nav {
-    val stack = mutableStateListOf<Screen>(Screen.Home)
+    val stack = mutableStateListOf<Screen>(Screen.Profiles)
     val current get() = stack.last()
     fun push(s: Screen) { stack += s }
     fun pop() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     fun root(s: Screen) { stack.clear(); stack += s }
+    fun replaceTop(s: Screen) { stack[stack.lastIndex] = s }
 }
 
 fun main() {
     Tmdb.init(FileStore("tmdb.properties"), System.getProperty("tmdb.token").orEmpty()) { Config.tmdb }
+    com.tvstream.app.data.Profiles.init(DesktopProfileStore)
     application {
         val state = rememberWindowState(size = DpSize(1440.dp, 900.dp), placement = WindowPlacement.Maximized)
+        AppWindow.state = state
         Window(onCloseRequest = ::exitApplication, state = state, title = "Arasaka",
             icon = painterResource("arasaka.xml")) {
             setSingletonImageLoaderFactory { ctx ->
@@ -122,6 +139,7 @@ fun App() {
         System.getenv("ARASAKA_OPEN")?.let { nav.push(Screen.Detail(it, "")) }
         // test : lancer une lecture (ARASAKA_PLAY=url|n° du lecteur ou url|vidora)
         System.getenv("ARASAKA_PLAY")?.split('|')?.let { (url, which) ->
+            com.tvstream.app.data.Profiles.list().firstOrNull()?.let { com.tvstream.app.data.Profiles.select(it); nav.root(Screen.Home) }
             System.err.println("lecteur: test $url $which")
             val d = Repo.detail(url)
             val p = if (which == "vidora") com.tvstream.app.data.Tmdb.vidoraPlayer(Repo.tmdbFor(url), d, null) else d.players.getOrNull(which.toInt())
@@ -131,7 +149,8 @@ fun App() {
         }
     }
     Row(Modifier.fillMaxSize().background(C.Bg)) {
-        SideRail(nav)
+        val chrome = nav.current !is Screen.Profiles && nav.current !is Screen.EditProfile
+        if (chrome && !(AppWindow.fullscreen && nav.current is Screen.Player)) SideRail(nav)
         Box(Modifier.weight(1f).fillMaxHeight()) {
             Crossfade(nav.current, animationSpec = tween(250), label = "screen") { s ->
                 when (s) {
@@ -139,7 +158,10 @@ fun App() {
                     Screen.Animes -> HomeScreen(nav, anime = true)
                     is Screen.Browse -> BrowseScreen(nav, s)
                     is Screen.Detail -> DetailScreen(nav, s)
-                    is Screen.Player -> PlayerScreen(nav, s.req)
+                    is Screen.Player -> PlayerScreen(nav, s)
+                    Screen.Profiles -> ProfilesScreen(nav)
+                    is Screen.EditProfile -> EditProfileScreen(nav, s.id)
+                    Screen.WatchList -> WatchListScreen(nav)
                     else -> Placeholder(s)
                 }
             }
@@ -175,6 +197,11 @@ private fun SideRail(nav: Nav) {
         RailItem(Icons.Outlined.BookmarkBorder, "Ma liste", cur == Screen.WatchList) { nav.root(Screen.WatchList) }
         Spacer(Modifier.weight(1f))
         RailItem(Icons.Outlined.Settings, "Réglages", cur == Screen.Settings) { nav.root(Screen.Settings) }
+        // profil en cours : retour au choix du profil
+        com.tvstream.app.data.Profiles.current?.let { p ->
+            Spacer(Modifier.height(10.dp))
+            Avatar(p.avatar, 38.dp, Modifier.clip(RoundedCornerShape(10.dp)).clickable { nav.root(Screen.Profiles) }.pointerHoverIcon(PointerIcon.Hand))
+        }
     }
 }
 

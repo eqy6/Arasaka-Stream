@@ -64,6 +64,7 @@ import com.tvstream.app.data.Detail
 import com.tvstream.app.data.MediaItem
 import com.tvstream.app.data.Tmdb
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ======================================================================= données TMDB pour l'interface
 
@@ -118,6 +119,8 @@ fun HomeScreen(nav: Nav, anime: Boolean = false) {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 60.dp)) {
         item { if (heroItems.isNotEmpty()) Hero(nav, heroItems, top10) }
+        // « Reprendre » du profil
+        item { ResumeShelf(nav) }
         items(h.sections.filter { it.items.isNotEmpty() }) { s -> Shelf(nav, s.title, s.items) }
     }
 }
@@ -221,6 +224,40 @@ private fun Shelf(nav: Nav, title: String, items: List<MediaItem>) {
     }
 }
 
+private fun fmtTime(sec: Double): String {
+    val t = sec.toInt(); val h = t / 3600; val m = (t % 3600) / 60; val r = t % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, r) else "%d:%02d".format(m, r)
+}
+
+@Composable
+private fun ResumeShelf(nav: Nav) {
+    @Suppress("UNUSED_VARIABLE") val v = com.tvstream.app.data.Profiles.version
+    val list = com.tvstream.app.data.Profiles.progressList()
+    if (list.isEmpty()) return
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Column(Modifier.padding(top = 26.dp)) {
+        Text("Reprendre · ${com.tvstream.app.data.Profiles.current?.name.orEmpty()}", color = C.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 56.dp, bottom = 12.dp))
+        LazyRow(contentPadding = PaddingValues(horizontal = 56.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            items(list, key = { it.meta.pageUrl }) { p ->
+                val sub = when {
+                    p.completed && p.meta.series -> "Épisode suivant"
+                    p.meta.episode != null -> "${p.meta.episode} · ${fmtTime(p.position)}"
+                    else -> "Reprendre à ${fmtTime(p.position)}"
+                }
+                Column(Modifier.width(168.dp)) {
+                    PosterCard(MediaItem(p.meta.pageUrl, p.meta.title, p.meta.poster, emptyList(), sub), 168.dp) {
+                        scope.launch { resumeRequest(p)?.let { nav.push(Screen.Player(it)) } ?: nav.push(Screen.Detail(p.meta.pageUrl, p.meta.title)) }
+                    }
+                    Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(C.Card)) {
+                        Box(Modifier.fillMaxWidth(p.fraction).height(3.dp).background(C.Accent))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun PosterCard(item: MediaItem, width: Dp, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
@@ -271,6 +308,7 @@ fun BrowseScreen(nav: Nav, s: Screen.Browse) {
 fun DetailScreen(nav: Nav, s: Screen.Detail) {
     val d = rememberDetail(s.url) ?: return Loading()
     val info = rememberInfo(s.url)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var langIdx by remember(d.url) { mutableIntStateOf(d.langs.indexOfFirst { it.lang == "VF" }.coerceAtLeast(0)) }
     var epIdx by remember(d.url) { mutableIntStateOf(0) }
     val lang = d.langs.getOrNull(langIdx)
@@ -281,14 +319,14 @@ fun DetailScreen(nav: Nav, s: Screen.Detail) {
             value = runCatching { Repo.detail(episode.pageUrl!!).players }.getOrDefault(emptyList())
     }
     val vidora = Tmdb.vidoraPlayer(info, d, episode)
+    // lecture suivie par le profil (Reprendre, déjà vu, épisode suivant), comme sur la TV
     fun play(i: Int, p: com.tvstream.app.data.Player) {
         val epPage = episode?.pageUrl?.takeIf { episode.players.isEmpty() }
-        val title = d.title + (episode?.let { "  ·  ${it.name}" } ?: "")
-        val req = if (p.url != null && p.click == null) PlayRequest(title, d.url, directUrl = p.url, label = p.name)
-            else PlayRequest(title, epPage ?: d.url, episodeClick = if (epPage != null) null else episode?.click,
-                playerClick = p.click, playerFirst = i == 0, label = p.name)
-        nav.push(Screen.Player(req))
+        val meta = buildMeta(d, lang, epIdx, episode, i, p, epPage)
+        nav.push(Screen.Player(PlayRequest.of(meta, resumeSeekFor(meta))))
     }
+    @Suppress("UNUSED_VARIABLE") val pv = com.tvstream.app.data.Profiles.version
+    val prog = com.tvstream.app.data.Profiles.progressFor(d.url)
     Box(Modifier.fillMaxSize()) {
         // grande image de fond en haut, fondue dans la page
         Box(Modifier.fillMaxWidth().height(640.dp)) {
@@ -313,8 +351,14 @@ fun DetailScreen(nav: Nav, s: Screen.Detail) {
                     if (genres.isNotEmpty()) Text(genres.take(4).joinToString("  ·  "), color = C.Dim, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
                     Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Pill("▶  Regarder", primary = true) { players.firstOrNull()?.let { play(0, it) } }
-                        Pill("+  Ma liste") { }
+                        if (prog != null) {
+                            val label = if (prog.completed) "▶  Épisode suivant" else "▶  Reprendre à " + fmtTime(prog.position)
+                            Pill(label, primary = true) { scope.launch { resumeRequest(prog)?.let { nav.push(Screen.Player(it)) } } }
+                        } else Pill("▶  Regarder", primary = true) { players.firstOrNull()?.let { play(0, it) } }
+                        val listed = com.tvstream.app.data.Profiles.inList(d.url)
+                        Pill(if (listed) "✓  Dans ma liste" else "+  Ma liste") {
+                            com.tvstream.app.data.Profiles.toggleList(d.url, d.title, info?.poster ?: d.poster)
+                        }
                     }
                     (d.synopsis ?: info?.overview)?.let {
                         Text(it, color = C.Text.copy(alpha = 0.88f), fontSize = 15.sp, lineHeight = 23.sp, modifier = Modifier.padding(top = 18.dp))

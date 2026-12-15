@@ -11,7 +11,15 @@ class App : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
-        com.tvstream.app.data.Profiles.init(this)
+        val profPrefs = getSharedPreferences("tvstream_profiles", MODE_PRIVATE)
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        com.tvstream.app.data.Profiles.init(object : com.tvstream.app.data.Profiles.Store {
+            override fun get(key: String) = profPrefs.getString(key, null)
+            override fun put(key: String, value: String?) { profPrefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply() }
+            override fun getSet(key: String): Set<String> = profPrefs.getStringSet(key, emptySet())!!
+            override fun putSet(key: String, value: Set<String>) = profPrefs.edit().putStringSet(key, value).apply()
+            override fun onMain(f: () -> Unit) { if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) f() else mainHandler.post(f) }
+        })
         com.tvstream.app.data.PlayerStats.init(this)
         val tmdbPrefs = getSharedPreferences("tmdb", MODE_PRIVATE)
         com.tvstream.app.data.Tmdb.init(object : com.tvstream.app.data.Tmdb.Store {

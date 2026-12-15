@@ -1,9 +1,5 @@
 package com.tvstream.app.data
 
-import android.content.Context
-import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,8 +39,17 @@ data class Progress(
 
 /** Profils + progression + épisodes vus, stockés par profil dans les SharedPreferences. */
 object Profiles {
-    private lateinit var sp: SharedPreferences
-    private val main = Handler(Looper.getMainLooper())
+    /** Stockage de l'appareil (SharedPreferences sur Android, fichier sur PC) : code commun aux deux apps. */
+    interface Store {
+        fun get(key: String): String?
+        fun put(key: String, value: String?)          // null = supprimer
+        fun getSet(key: String): Set<String>
+        fun putSet(key: String, value: Set<String>)
+        /** Exécute sur le fil de l'interface (tout de suite si on y est déjà). */
+        fun onMain(f: () -> Unit)
+    }
+
+    private lateinit var sp: Store
 
     /** Incrémenté à chaque changement → recomposition de l'UI. */
     var version by mutableIntStateOf(0)
@@ -54,16 +59,16 @@ object Profiles {
 
     const val AVATAR_COUNT = 13
 
-    fun init(ctx: Context) {
-        sp = ctx.getSharedPreferences("tvstream_profiles", Context.MODE_PRIVATE)
-        current = list().firstOrNull { it.id == sp.getString("current", null) }
+    fun init(store: Store) {
+        sp = store
+        current = list().firstOrNull { it.id == sp.get("current") }
     }
 
-    private fun bump() { if (Looper.myLooper() == Looper.getMainLooper()) version++ else main.post { version++ } }
+    private fun bump() = sp.onMain { version++ }
 
     // ------------------------------------------------------------ profils
     fun list(): List<Profile> {
-        val arr = runCatching { JSONArray(sp.getString("profiles", "[]")) }.getOrDefault(JSONArray())
+        val arr = runCatching { JSONArray((sp.get("profiles") ?: "[]")) }.getOrDefault(JSONArray())
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             Profile(o.getString("id"), o.getString("name"), o.optInt("avatar", 0), o.optString("lang", "VF"))
@@ -73,7 +78,7 @@ object Profiles {
     private fun writeList(list: List<Profile>) {
         val arr = JSONArray()
         list.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("avatar", it.avatar).put("lang", it.lang)) }
-        sp.edit().putString("profiles", arr.toString()).apply()
+        sp.put("profiles", arr.toString())
         current = current?.let { c -> list.firstOrNull { it.id == c.id } }
         bump()
     }
@@ -88,13 +93,13 @@ object Profiles {
 
     fun delete(id: String) {
         writeList(list().filterNot { it.id == id })
-        sp.edit().remove("prog_$id").remove("seen_$id").remove("list_$id").apply()
+        sp.put("prog_$id", null); sp.put("seen_$id", null); sp.put("list_$id", null)
         if (current?.id == id) select(null)
     }
 
     fun select(p: Profile?) {
         current = p
-        sp.edit().putString("current", p?.id).apply()
+        sp.put("current", p?.id)
         bump()
     }
 
@@ -123,7 +128,7 @@ object Profiles {
         playerName = o.str("playerName"), playerClick = o.click("playerClick"), playerUrl = o.str("playerUrl"),
     )
 
-    private fun readProgress(): JSONObject = runCatching { JSONObject(sp.getString(progKey(), "{}")!!) }.getOrDefault(JSONObject())
+    private fun readProgress(): JSONObject = runCatching { JSONObject((sp.get(progKey()) ?: "{}")) }.getOrDefault(JSONObject())
 
     fun progressList(): List<Progress> {
         val o = readProgress()
@@ -139,7 +144,7 @@ object Profiles {
 
     fun removeProgress(pageUrl: String) {
         val o = readProgress(); o.remove(pageUrl)
-        sp.edit().putString(progKey(), o.toString()).apply(); bump()
+        sp.put(progKey(), o.toString()); bump()
     }
 
     /** Vu si on a dépassé 90 % (ou s'il reste moins de 7 min sur un film long : générique). */
@@ -153,7 +158,7 @@ object Profiles {
         if (done && !meta.series) o.remove(meta.pageUrl)
         else o.put(meta.pageUrl, JSONObject().put("meta", metaToJson(meta)).put("pos", pos).put("dur", dur)
             .put("at", System.currentTimeMillis()).put("done", done))
-        sp.edit().putString(progKey(), o.toString()).apply()
+        sp.put(progKey(), o.toString())
         bump()
     }
 
@@ -165,7 +170,7 @@ object Profiles {
         val o = readProgress()
         val e = o.optJSONObject(meta.pageUrl) ?: return
         e.put("meta", metaToJson(meta)).put("at", System.currentTimeMillis())
-        sp.edit().putString(progKey(), o.toString()).apply()
+        sp.put(progKey(), o.toString())
         bump()
     }
 
@@ -177,7 +182,7 @@ object Profiles {
     fun listName(): String = current?.name?.let { "La liste de $it" } ?: "Ma liste"
 
     fun watchList(): List<ListItem> {
-        val arr = runCatching { JSONArray(sp.getString(listKey(), "[]")) }.getOrDefault(JSONArray())
+        val arr = runCatching { JSONArray((sp.get(listKey()) ?: "[]")) }.getOrDefault(JSONArray())
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             ListItem(o.getString("url"), o.optString("title"), o.str("poster"), o.optLong("at"))
@@ -192,7 +197,7 @@ object Profiles {
         else cur + ListItem(url, title, poster, System.currentTimeMillis())
         val arr = JSONArray()
         next.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title).put("poster", it.poster).put("at", it.addedAt)) }
-        sp.edit().putString(listKey(), arr.toString()).apply()
+        sp.put(listKey(), arr.toString())
         bump()
     }
 
@@ -200,23 +205,23 @@ object Profiles {
     private fun seenId(pageUrl: String, lang: String?, episode: String?) = "$pageUrl|${lang.orEmpty()}|${episode.orEmpty()}"
 
     fun markSeen(pageUrl: String, lang: String?, episode: String?) {
-        val set = sp.getStringSet(seenKey(), emptySet())!!.toMutableSet()
+        val set = sp.getSet(seenKey()).toMutableSet()
         set += seenId(pageUrl, lang, episode)
         if (episode == null) set += seenId(pageUrl, null, null)
-        sp.edit().putStringSet(seenKey(), set).apply()
+        sp.putSet(seenKey(), set)
         bump()
     }
 
     fun isSeen(pageUrl: String, lang: String?, episode: String?): Boolean {
-        val set = sp.getStringSet(seenKey(), emptySet())!!
+        val set = sp.getSet(seenKey())
         return seenId(pageUrl, lang, episode) in set ||
             (episode != null && set.any { it.startsWith("$pageUrl|") && it.endsWith("|$episode") })   // vu dans l'autre langue
     }
 
     fun unmarkFilm(pageUrl: String) {
-        val set = sp.getStringSet(seenKey(), emptySet())!!.filterNot { it.startsWith("$pageUrl|") }.toSet()
-        sp.edit().putStringSet(seenKey(), set).apply(); bump()
+        val set = sp.getSet(seenKey()).filterNot { it.startsWith("$pageUrl|") }.toSet()
+        sp.putSet(seenKey(), set); bump()
     }
 
-    fun isFilmSeen(pageUrl: String) = sp.getStringSet(seenKey(), emptySet())!!.any { it.startsWith("$pageUrl|") && it.endsWith("||") }
+    fun isFilmSeen(pageUrl: String) = sp.getSet(seenKey()).any { it.startsWith("$pageUrl|") && it.endsWith("||") }
 }
