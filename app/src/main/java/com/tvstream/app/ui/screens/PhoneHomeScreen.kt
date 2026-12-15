@@ -1,7 +1,5 @@
 package com.tvstream.app.ui.screens
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -129,7 +127,7 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
             kotlinx.coroutines.delay(3_000); idx = (idx + 1) % items.size
         }
     }
-    val item = items[idx % items.size]
+    val item = com.tvstream.app.ui.components.rememberReadyItem(items, idx)
     val detail by produceState<Detail?>(null, item.url) { value = runCatching { Repository.detail(item.url) }.getOrNull() }
 
     Box(
@@ -145,9 +143,8 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
         }
     ) {
         // fond : affiche floutée derrière tout le haut (logo, raccourcis, bandeau), fondue en douceur vers le bas
-        Crossfade(item, Modifier.matchParentSize(), animationSpec = tween(700), label = "phoneHeroBg") { it ->
-            Box(
-                Modifier.fillMaxSize()
+        // (le masque est autour du fondu et chaque fond est opaque : rien ne saute quand l'ancien est retiré)
+        com.tvstream.app.ui.components.OverFade(item, Modifier.matchParentSize()
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         drawContent()
@@ -160,8 +157,8 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
                             ),
                             blendMode = BlendMode.DstIn,
                         )
-                    }
-            ) {
+                    }, 600, "phoneHeroBg") { it ->
+            Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
                 // image de fond TMDB (légèrement floutée derrière l'affiche) ; sinon l'affiche très floutée
                 val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
                 if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop,
@@ -176,20 +173,21 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
             top()
             Column(Modifier.fillMaxWidth().padding(top = 10.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(greeting(), style = MaterialTheme.typography.titleMedium, color = TvColors.TextDim)
-            // affiche + titre changent ensemble (sinon le titre suivant apparaît sur l'ancienne affiche)
+            // affiche, titre et infos changent ensemble (sinon le titre suivant apparaît sur l'ancienne affiche)
             // pleine largeur + centré : pendant le fondu, l'ancienne et la nouvelle affiche sont superposées
             // (sinon la boîte du fondu prend la largeur du plus long titre et aligne à gauche → décalage puis saut)
-            Crossfade(item, Modifier.fillMaxWidth(), animationSpec = tween(500), label = "phoneHeroPoster") { it ->
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            com.tvstream.app.ui.components.OverFade(item, Modifier.fillMaxWidth(), 450, "phoneHeroPoster") { it ->
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), it.title, contentScale = ContentScale.Crop,
                         modifier = Modifier.padding(top = 10.dp).width(200.dp).height(300.dp)
                             .shadow(28.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
                             .background(TvColors.Surface)
                             .clickable { nav.push(Screen.Detail(it.url, it.title, it.poster)) })
-                    Text(it.title, style = MaterialTheme.typography.headlineSmall, color = TvColors.Text, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
                 }
             }
+            // texte : remplacé d'un coup (deux titres superposés seraient illisibles)
+            Text(item.title, style = MaterialTheme.typography.headlineSmall, color = TvColors.Text, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
             val meta = listOfNotNull(detail?.year, detail?.duration, detail?.genres?.take(2)?.joinToString(" / ")?.ifEmpty { null }).joinToString("  •  ")
             Text(meta, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

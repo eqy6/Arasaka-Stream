@@ -192,7 +192,7 @@ class PlayerActivity : Activity() {
             setTextColor(0xFFFFFFFF.toInt()); textSize = 16f
             setBackgroundColor(0xCC000000.toInt()); setPadding(32, 18, 32, 18)
             text = when {
-                !isTv -> "Touche la vidéo pour lire / mettre en pause · Retour pour quitter"
+                !isTv -> "Double appui à droite / à gauche : ±10 s · Touche la vidéo pour lire / mettre en pause"
                 mode != MODE_WEB -> "OK : lecture/pause · ◀ ▶ : ±10 s · ▼ : boutons du lecteur (qualité, sous-titres…) · Retour : quitter"
                 else -> "Flèches : curseur · OK : clic · Retour : page précédente"
             }
@@ -777,6 +777,94 @@ class PlayerActivity : Activity() {
         target.dispatchTouchEvent(down)
         target.dispatchTouchEvent(up)
         down.recycle(); up.recycle()
+    }
+
+    // ------------------------------------------------------------ téléphone : double appui à droite / à gauche = ±10 s
+    private var heldDown: MotionEvent? = null      // premier appui retenu, le temps de savoir s'il y en a un second
+    private var heldUp = false
+    private var tapSide = 0
+    private var seekTaps = 0
+    private var lastSeekTap = 0L
+    private var swallow = false
+    private val seekBox by lazy {
+        TextView(this).apply {
+            setTextColor(0xFFFFFFFF.toInt()); textSize = 20f; gravity = android.view.Gravity.CENTER
+            setPadding(48, 30, 48, 30)
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = 80f }
+            visibility = View.GONE
+            isClickable = false
+            root.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+    private val hideSeekBox = Runnable { seekBox.visibility = View.GONE; seekTaps = 0 }
+
+    /** L'appui retenu n'était pas un double appui : on le rend au lecteur. */
+    private val releaseHeld = Runnable {
+        val d = heldDown ?: return@Runnable
+        heldDown = null
+        super.dispatchTouchEvent(d)
+        if (heldUp) {
+            val u = MotionEvent.obtain(d.downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, d.x, d.y, 0).apply { source = d.source }
+            super.dispatchTouchEvent(u); u.recycle()
+        }
+        d.recycle()
+    }
+
+    /** -1 = côté gauche, 1 = côté droit, 0 = ailleurs (milieu, barre du bas, haut). */
+    private fun sideOf(e: MotionEvent): Int {
+        val x = e.x / root.width; val y = e.y / root.height
+        if (y < 0.15f || y > 0.80f) return 0
+        return if (x < 0.36f) -1 else if (x > 0.64f) 1 else 0
+    }
+
+    private fun seekTap(side: Int) {
+        if (lastDur <= 0) return
+        lastSeekTap = SystemClock.uptimeMillis()
+        seekTaps = if (seekTaps != 0 && (seekTaps > 0) == (side > 0)) seekTaps + side else side
+        js("seek", 10 * side)
+        seekBox.text = if (side > 0) "+${seekTaps * 10} s  ››" else "‹‹  −${-seekTaps * 10} s"
+        seekBox.layoutParams = (seekBox.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL or (if (side > 0) android.view.Gravity.RIGHT else android.view.Gravity.LEFT)
+            leftMargin = root.width / 9; rightMargin = root.width / 9
+        }
+        seekBox.visibility = View.VISIBLE
+        ui.removeCallbacks(hideSeekBox); ui.postDelayed(hideSeekBox, 800)
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (isTv || !playing || !videoDetected || nextBox.visibility == View.VISIBLE) return super.dispatchTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val side = sideOf(e)
+                val again = side != 0 && side == tapSide
+                // second appui du même côté, ou appuis suivants (chacun ajoute 10 s)
+                if (again && (heldDown != null || SystemClock.uptimeMillis() - lastSeekTap < 700)) {
+                    ui.removeCallbacks(releaseHeld); heldDown?.recycle(); heldDown = null
+                    swallow = true; seekTap(side)
+                    return true
+                }
+                if (heldDown != null) { ui.removeCallbacks(releaseHeld); releaseHeld.run() }
+                tapSide = side
+                if (side == 0) return super.dispatchTouchEvent(e)
+                heldDown = MotionEvent.obtain(e); heldUp = false
+                ui.postDelayed(releaseHeld, 270)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (swallow) { swallow = false; return true }
+                if (heldDown != null) { heldUp = true; return true }
+            }
+            else -> {
+                if (swallow) return true
+                heldDown?.let { d ->
+                    // glissement ou deuxième doigt : geste normal, rendu tout de suite au lecteur
+                    val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+                    if (e.pointerCount == 1 && kotlin.math.hypot(e.x - d.x, e.y - d.y) < slop) return true
+                    ui.removeCallbacks(releaseHeld); releaseHeld.run()
+                }
+            }
+        }
+        return super.dispatchTouchEvent(e)
     }
 
     private fun js(cmd: String, value: Int = 0) {

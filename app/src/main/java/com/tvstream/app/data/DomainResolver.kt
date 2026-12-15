@@ -67,6 +67,7 @@ object DomainResolver {
         if (found.trimEnd('/') == old.trimEnd('/')) Result.Unchanged(found)
         else {
             Prefs.baseUrl = found
+            Profiles.rebase(listOf(found))
             Repository.clearCache()
             withContext(Dispatchers.Main) { Prefs.bump() }
             Result.Changed(old, found)

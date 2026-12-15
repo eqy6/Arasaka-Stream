@@ -20,8 +20,11 @@ class App : Application(), ImageLoaderFactory {
             override fun putSet(key: String, value: Set<String>) = profPrefs.edit().putStringSet(key, value).apply()
             override fun onMain(f: () -> Unit) { if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) f() else mainHandler.post(f) }
         })
+        com.tvstream.app.data.Profiles.rebase(listOf(Prefs.baseUrl, Prefs.animeBaseUrl))
         com.tvstream.app.data.PlayerStats.init(this)
-        val tmdbPrefs = getSharedPreferences("tmdb", MODE_PRIVATE)
+        deleteSharedPreferences("tmdb")     // anciennes correspondances (cartes sans année ni saison)
+        val tmdbPrefs = getSharedPreferences("tmdb2", MODE_PRIVATE)
+        com.tvstream.app.data.Tmdb.siteYear = { com.tvstream.app.data.Repository.detail(it).year }
         com.tvstream.app.data.Tmdb.init(object : com.tvstream.app.data.Tmdb.Store {
             override fun get(key: String) = tmdbPrefs.getString(key, null)
             override fun put(key: String, value: String) = tmdbPrefs.edit().putString(key, value).apply()

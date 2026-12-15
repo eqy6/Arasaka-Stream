@@ -148,11 +148,50 @@ fun rememberPoster(item: MediaItem): String? {
     return p
 }
 
+/**
+ * Fondu où le nouveau contenu apparaît PAR-DESSUS l'ancien, qui reste affiché jusqu'au bout.
+ * (Crossfade efface les deux en même temps : à mi-chemin l'image s'assombrit, ce qui faisait clignoter.)
+ */
+@Composable
+fun <T> OverFade(target: T, modifier: Modifier = Modifier, ms: Int = 450, label: String, content: @Composable (T) -> Unit) {
+    val order = remember { intArrayOf(0) }
+    androidx.compose.animation.AnimatedContent(target, modifier, transitionSpec = {
+        androidx.compose.animation.ContentTransform(
+            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(ms)),
+            androidx.compose.animation.ExitTransition.KeepUntilTransitionsFinished,
+            targetContentZIndex = (++order[0]).toFloat(), sizeTransform = null)
+    }, contentAlignment = Alignment.TopCenter, label = label) { content(it) }
+}
+
+/**
+ * Titre affiché par un bandeau : il ne change que lorsque ses images sont prêtes (1,5 s au plus),
+ * et les images de tous les titres du bandeau sont préparées d'avance.
+ */
+@Composable
+fun rememberReadyItem(items: List<MediaItem>, idx: Int): MediaItem {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var shown by remember(items) { mutableStateOf(items[idx % items.size]) }
+    suspend fun prepare(it: MediaItem) {
+        val info = runCatching { com.tvstream.app.data.Tmdb.forDetail(com.tvstream.app.data.Repository.detail(it.url)) }.getOrNull()
+        val poster = com.tvstream.app.data.Tmdb.poster(it) ?: it.poster
+        listOfNotNull(poster, info?.backdrop).forEach { u ->
+            coil.Coil.imageLoader(ctx).execute(coil.request.ImageRequest.Builder(ctx).data(u).build())
+        }
+    }
+    LaunchedEffect(items, idx) {
+        val it = items[idx % items.size]
+        if (it != shown) kotlinx.coroutines.withTimeoutOrNull(1500) { prepare(it) }
+        shown = it
+    }
+    LaunchedEffect(items) { items.forEach { runCatching { prepare(it) } } }
+    return shown
+}
+
 /** Infos TMDB d'un titre du site (fiche en cache), null tant qu'elles ne sont pas là. */
 @Composable
 fun rememberTmdbInfo(url: String): com.tvstream.app.data.Tmdb.Info? {
-    val info by androidx.compose.runtime.produceState<com.tvstream.app.data.Tmdb.Info?>(null, url) {
-        value = runCatching { com.tvstream.app.data.Tmdb.forDetail(com.tvstream.app.data.Repository.detail(url)) }.getOrNull()
+    val info by androidx.compose.runtime.produceState(com.tvstream.app.data.Tmdb.knownInfo(url), url) {
+        value = com.tvstream.app.data.Tmdb.knownInfo(url) ?: runCatching { com.tvstream.app.data.Tmdb.forDetail(com.tvstream.app.data.Repository.detail(url)) }.getOrNull()
     }
     return info
 }

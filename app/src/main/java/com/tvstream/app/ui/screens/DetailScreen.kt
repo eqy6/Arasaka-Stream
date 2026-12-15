@@ -83,7 +83,14 @@ fun DetailScreen(entry: Entry, screen: Screen.Detail) {
     val ctx = LocalContext.current
     val (state, retry) = rememberLoad(entry, "detail|${screen.url}") { Repository.detail(screen.url) }
     when (state) {
-        Load.Loading -> Box(Modifier.fillMaxSize()) {
+        Load.Loading -> if (!com.tvstream.app.ui.LocalIsTv.current) {
+            // téléphone : affiche et titre tout de suite (plus d'écran noir entre la liste et la fiche)
+            Column(Modifier.fillMaxSize()) {
+                PhoneHeader(com.tvstream.app.data.Tmdb.knownInfo(screen.url)?.backdrop, null,
+                    com.tvstream.app.data.Tmdb.cachedPosterState(screen.url)?.ifEmpty { screen.poster }, screen.title)
+                Box(Modifier.fillMaxWidth().height(160.dp)) { Loading() }
+            }
+        } else Box(Modifier.fillMaxSize()) {
             // pendant le chargement : pas l'image du site (elle était remplacée par celle de TMDB juste après)
             if (!com.tvstream.app.data.Tmdb.enabled) screen.poster?.let { Backdrop(it) }
             Loading()
@@ -93,6 +100,35 @@ fun DetailScreen(entry: Entry, screen: Screen.Detail) {
             "Ouvrir en mode web" to { PlayerActivity.start(ctx, screen.url, Prefs.baseUrl, PlayerActivity.MODE_WEB) },
         ))
         is Load.Ok -> DetailContent(entry, state.data)
+    }
+}
+
+/** Haut de la fiche sur téléphone : image de fond, affiche, titre. */
+@Composable
+private fun PhoneHeader(backdrop: String?, blurred: String?, poster: String?, title: String?) {
+    Box(Modifier.fillMaxWidth().height(400.dp)) {
+        if (backdrop != null) AsyncImage(backdrop, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.6f))
+        else if (blurred != null) AsyncImage(blurred, null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().blur(34.dp).alpha(0.5f))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.2f), 0.55f to Color.Transparent, 1f to TvColors.Bg)))
+        DetailPoster(poster, title, Modifier.align(Alignment.Center).statusBarsPadding().padding(top = 30.dp).width(210.dp).height(315.dp)
+            .shadow(30.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(TvColors.SurfaceHi))
+    }
+    Text(title.orEmpty(), style = MaterialTheme.typography.headlineSmall, color = TvColors.Text, textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+}
+
+/** Affiche de la fiche : celle de la carte (déjà en mémoire) tout de suite, la même en plus grand par-dessus quand elle arrive. */
+@Composable
+private fun DetailPoster(url: String?, title: String?, modifier: Modifier) {
+    Box(modifier) {
+        // l'image de la carte est en mémoire (petite) : affichée à la première image, sans attendre la relecture
+        val ctx = LocalContext.current
+        AsyncImage(
+            url?.let { remember(it) { coil.request.ImageRequest.Builder(ctx).data(it).placeholderMemoryCacheKey(it).crossfade(false).build() } },
+            title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (url != null && "/w342/" in url)
+            AsyncImage(url.replace("/w342/", "/w500/"), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -149,12 +185,13 @@ private fun DetailContent(entry: Entry, d: Detail) {
     // TMDB : images, note, distribution, et numéro du titre pour le lecteur Vidora (4K VO + sous-titres)
     // animés : pas de distribution (doubleurs japonais, sans intérêt ici)
     val isAnimePage = remember(d.url) { Repository.isAnime(d.url) }
-    var tmDone by remember(d.url) { mutableStateOf(!com.tvstream.app.data.Tmdb.enabled) }
-    val tm by androidx.compose.runtime.produceState<com.tvstream.app.data.Tmdb.Info?>(null, d.url) {
+    var tmDone by remember(d.url) { mutableStateOf(!com.tvstream.app.data.Tmdb.enabled || com.tvstream.app.data.Tmdb.knownInfo(d.url) != null) }
+    val tm by androidx.compose.runtime.produceState(com.tvstream.app.data.Tmdb.knownInfo(d.url), d.url) {
         value = kotlinx.coroutines.withTimeoutOrNull(5000) { com.tvstream.app.data.Tmdb.forDetail(d) }; tmDone = true
     }
     // images : celles de TMDB ; tant qu'il n'a pas répondu, rien (pas de flash de l'image du site), puis repli sur le site
-    val posterImg = if (tmDone) tm?.poster ?: d.poster else com.tvstream.app.data.Tmdb.cachedPosterState(d.url)?.ifEmpty { d.poster }
+    // toujours l'affiche de la carte (forDetail la corrige si la carte s'était trompée de titre)
+    val posterImg = com.tvstream.app.data.Tmdb.cachedPosterState(d.url).let { if (it.isNullOrEmpty()) (if (tmDone || it != null) d.poster else null) else it }
     val backImg = if (tmDone) tm?.backdrop ?: d.poster else null
     val sitePlayers = epPlayers ?: if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
     // Vidora (4K, VO + sous-titres) : dans sa propre section, pas mélangé aux lecteurs du site
@@ -326,18 +363,8 @@ private fun DetailContent(entry: Entry, d: Detail) {
         // ---- Téléphone : une seule colonne qui défile
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(bottom = 32.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)) {
-            Box(Modifier.fillMaxWidth().height(400.dp)) {
-                val bg = tm?.backdrop
-                if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.6f))
-                else if (backImg != null) AsyncImage(backImg, null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().blur(34.dp).alpha(0.5f))
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.2f), 0.55f to Color.Transparent, 1f to TvColors.Bg)))
-                AsyncImage(posterImg, d.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.align(Alignment.Center).statusBarsPadding().padding(top = 30.dp).width(210.dp).height(315.dp)
-                        .shadow(30.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(TvColors.SurfaceHi))
-            }
+            PhoneHeader(tm?.backdrop, backImg, posterImg, d.title)
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(d.title, style = MaterialTheme.typography.headlineSmall, color = TvColors.Text, textAlign = TextAlign.Center)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (filmSeen) SeenBadge()
                     tm?.let { RatingBadge(it.rating) }
@@ -421,9 +448,9 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 }
                 .focusable()
                 .padding(12.dp)) {
-                AsyncImage(
-                    posterImg, d.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(190.dp).height(285.dp).shadow(24.dp, RoundedCornerShape(14.dp))
+                DetailPoster(
+                    posterImg, d.title,
+                    Modifier.width(190.dp).height(285.dp).shadow(24.dp, RoundedCornerShape(14.dp))
                         .clip(RoundedCornerShape(14.dp)).background(TvColors.SurfaceHi)
                 )
                 Spacer(Modifier.width(34.dp))

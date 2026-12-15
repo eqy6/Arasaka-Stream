@@ -64,6 +64,48 @@ object Profiles {
         current = list().firstOrNull { it.id == sp.get("current") }
     }
 
+    /**
+     * Le site a changé d'adresse (flemmix.bio → flemmix.channel) : reprises, listes et « déjà vu » enregistrés
+     * avec l'ancienne adresse passent à la nouvelle. Sinon « Reprendre » ouvrait un domaine abandonné (page blanche).
+     */
+    fun rebase(baseUrls: List<String>) {
+        var changed = false
+        fun fix(t: String) = rebaseText(t, baseUrls).also { if (it != t) changed = true }
+        (list().map { it.id } + "none").forEach { id ->
+            sp.get("prog_$id")?.let { raw ->
+                val o = runCatching { JSONObject(raw) }.getOrNull() ?: return@let
+                val out = JSONObject(); var diff = false
+                o.keys().asSequence().toList().forEach { k ->
+                    val e = o.optJSONObject(k) ?: return@forEach
+                    val nk = fix(k); val text = e.toString(); val nt = fix(text)
+                    if (nk != k || nt != text) diff = true
+                    // même titre sous les deux adresses : la lecture la plus récente gagne
+                    if ((out.optJSONObject(nk)?.optLong("at") ?: -1) < e.optLong("at")) out.put(nk, JSONObject(nt))
+                }
+                if (diff) sp.put("prog_$id", out.toString())
+            }
+            sp.get("list_$id")?.let { raw ->
+                val fixed = fix(raw); if (fixed == raw) return@let
+                val arr = runCatching { JSONArray(fixed) }.getOrNull() ?: return@let
+                val seen = HashSet<String>(); val out = JSONArray()
+                for (i in 0 until arr.length()) arr.getJSONObject(i).let { if (seen.add(it.optString("url"))) out.put(it) }
+                sp.put("list_$id", out.toString())
+            }
+            val set = sp.getSet("seen_$id")
+            val ns = set.map { fix(it) }.toSet()
+            if (ns != set) sp.putSet("seen_$id", ns)
+        }
+        if (changed) bump()
+    }
+
+    /** Même nom de site, autre extension (flemmix.xyz) → domaine actuel. Les liens JSON ont des « \\/ ». */
+    internal fun rebaseText(t: String, baseUrls: List<String>): String = baseUrls.fold(t) { acc, base ->
+        val host = base.substringAfter("://").substringBefore('/').removePrefix("www.")
+        val name = host.substringBeforeLast('.', "")
+        if (name.length < 4 || '.' in name) acc
+        else Regex("""(https?:\\?/\\?/)(?:www\.)?${Regex.escape(name)}\.[a-z]{2,15}(?=[\\/"|]|$)""").replace(acc) { it.groupValues[1] + host }
+    }
+
     private fun bump() = sp.onMain { version++ }
 
     // ------------------------------------------------------------ profils

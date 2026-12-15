@@ -173,7 +173,7 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
             idx = (idx + 1) % items.size
         }
     }
-    val item = items[idx % items.size]
+    val item = com.tvstream.app.ui.components.rememberReadyItem(items, idx)
     // infos (année, durée, genres, synopsis) depuis la fiche, en cache
     val detail by androidx.compose.runtime.produceState<com.tvstream.app.data.Detail?>(null, item.url) {
         value = runCatching { Repository.detail(item.url) }.getOrNull()
@@ -186,8 +186,8 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
         if (it.hasFocus) onTop()          // bandeau entièrement visible quand on est dessus
     }) {
         // fond (style PS4) : affiche floutée sur toute la largeur, assombrie à gauche et en bas
-        androidx.compose.animation.Crossfade(item, animationSpec = androidx.compose.animation.core.tween(900), label = "heroBg") { it ->
-            Box(Modifier.fillMaxSize()) {
+        com.tvstream.app.ui.components.OverFade(item, Modifier.fillMaxSize(), 800, "heroBg") { it ->
+            Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
                 // image de fond TMDB nette ; sinon affiche floutée
                 val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
                 if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.7f))
@@ -199,7 +199,7 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
         }
         Row(Modifier.fillMaxSize().padding(start = 40.dp, top = top + 10.dp, end = 40.dp)) {
             // affiche entière à gauche
-            androidx.compose.animation.Crossfade(item, animationSpec = androidx.compose.animation.core.tween(600), label = "heroPoster") { it ->
+            com.tvstream.app.ui.components.OverFade(item, Modifier, 550, "heroPoster") { it ->
                 AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), it.title, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(150.dp).height(225.dp).shadow(22.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
                         .background(TvColors.SurfaceHi))

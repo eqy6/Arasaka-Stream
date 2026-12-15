@@ -78,6 +78,7 @@ fun SettingsScreen() {
         Prefs.baseUrl = url
         Prefs.autoDomain = auto
         Prefs.animeBaseUrl = animeUrl
+        Profiles.rebase(listOf(Prefs.baseUrl, Prefs.animeBaseUrl))
         Prefs.domainSource = source
         Prefs.searchTemplate = tpl
         Prefs.adblock = adblock

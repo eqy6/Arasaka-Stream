@@ -26,6 +26,7 @@ object Tmdb {
         val id: Int, val tv: Boolean, val title: String, val overview: String?,
         val poster: String?, val backdrop: String?, val logo: String?,
         val rating: Double, val year: String?, val genres: List<String>, val cast: List<Person>,
+        val seasonPosters: Map<Int, String> = emptyMap(),
     )
 
     /** Stockage clé → valeur de l'appareil (SharedPreferences sur Android, fichier sur PC). */
@@ -37,6 +38,11 @@ object Tmdb {
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
     private val gate = Semaphore(4)
     private val infos = ConcurrentHashMap<String, Info>()
+    /** Infos déjà obtenues, par adresse de fiche du site (affichage immédiat, sans repasser par un état vide). */
+    private val byUrl = ConcurrentHashMap<String, Info>()
+    fun knownInfo(url: String): Info? = if (enabled) byUrl[url] else null
+    /** Année de la fiche du site : demandée seulement quand plusieurs titres TMDB portent le même nom. */
+    var siteYear: (suspend (String) -> String?)? = null
     private val misses = ConcurrentHashMap.newKeySet<String>()
 
     /** Code commun Android / PC : chaque app donne son stockage, le jeton et le réglage « activé ». */
@@ -59,6 +65,25 @@ object Tmdb {
 
     fun seasonOf(raw: String): Int = SEASON.find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 1
 
+    /** Film ou série d'après l'adresse du site (/film-ancien/…, /serie-en-streaming/…-saison-2), null si elle ne le dit pas. */
+    internal fun tvFromUrl(url: String): Boolean? {
+        val path = url.substringAfter("://").substringAfter('/').lowercase()
+        return when {
+            Regex("""saison-?\d|^s[ée]rie""").containsMatchIn(path) -> true
+            path.startsWith("film") -> false
+            else -> null
+        }
+    }
+
+    /** Saison citée dans le titre, le sous-titre de la carte ou l'adresse. */
+    internal fun seasonIn(vararg texts: String?): Int? = texts.firstNotNullOfOrNull { t ->
+        t?.let { Regex("""(?i)\bsaison[\s-]*(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+    }
+
+    internal fun yearIn(title: String, url: String): String? =
+        Regex("""\(\s*((?:19|20)\d{2})\s*\)""").find(title)?.groupValues?.get(1)
+            ?: Regex("""-((?:19|20)\d{2})\.html""").find(url)?.groupValues?.get(1)
+
     private fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
         .replace(Regex("""\p{M}+"""), "").replace("&", "and").replace(Regex("""[^a-z0-9]+"""), " ").trim()
 
@@ -72,45 +97,59 @@ object Tmdb {
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
+    private class Match(val id: Int, val tv: Boolean, val twins: Boolean)
+
     /**
-     * Numéro TMDB d'un titre du site. tv = null : film ou série (cartes des listes).
+     * Numéro TMDB d'un titre du site. tv = null : film ou série inconnu.
      * Prudent : il faut le même titre (ou titre original), sinon l'année ; en cas de doute → rien (on garde le site).
+     * « L'Arme fatale - Lethal Weapon » : titre français + original, chaque moitié compte.
      */
-    private fun search(title: String, year: String?, tv: Boolean?): Pair<Int, Boolean>? {
+    private fun search(title: String, year: String?, tv: Boolean?): Match? {
         val q = cleanTitle(title).ifEmpty { return null }
         val nq = norm(q)
+        val halves = q.split(Regex("""\s+[-–/]\s+""")).map(::norm).filter { it.isNotEmpty() }.takeIf { it.size == 2 }.orEmpty()
         val y = year?.let { Regex("""(19|20)\d{2}""").find(it)?.value }
-        fun pick(arr: JSONArray, isTv: Boolean?): Pair<Int, Boolean>? {
-            var best: Pair<Int, Boolean>? = null; var bestScore = 0
+        fun pick(arr: JSONArray, isTv: Boolean?): Match? {
+            var best: Pair<Int, Boolean>? = null; var bestScore = 0; var exact = 0
             for (i in 0 until minOf(arr.length(), 10)) {
                 val o = arr.getJSONObject(i)
                 val t = when (isTv) { null -> o.optString("media_type").takeIf { it == "movie" || it == "tv" }?.let { it == "tv" } ?: continue; else -> isTv }
                 val names = listOf(o.optString(if (t) "name" else "title"), o.optString(if (t) "original_name" else "original_title")).map(::norm)
                 val date = o.optString(if (t) "first_air_date" else "release_date").take(4)
                 var score = 0
-                if (nq in names) score += 10
+                if (nq in names || (halves.isNotEmpty() && halves.all { it in names })) { score += 10; exact++ }
+                else if (halves.any { it in names }) score += 5
                 else if (names.any { it.isNotEmpty() && (it.startsWith(nq) || nq.startsWith(it)) && minOf(it.length, nq.length) * 10 >= maxOf(it.length, nq.length) * 7 }) score += 5
                 if (y != null && date.isNotEmpty() && kotlin.math.abs((date.toIntOrNull() ?: 0) - y.toInt()) <= 1) score += 4
                 if (score >= (if (y != null) 9 else 10) && score > bestScore) { bestScore = score; best = o.getInt("id") to t }
             }
-            return best
+            return best?.let { Match(it.first, it.second, exact > 1) }
         }
-        return when (tv) {
-            true -> pick(get("/search/tv?language=fr-FR&query=${enc(q)}").getJSONArray("results"), true)
-            false -> pick(get("/search/movie?language=fr-FR&query=${enc(q)}").getJSONArray("results"), false)
-            null -> pick(get("/search/multi?language=fr-FR&query=${enc(q)}").getJSONArray("results"), null)
+        fun ask(query: String) = when (tv) {
+            true -> pick(get("/search/tv?language=fr-FR&query=${enc(query)}").getJSONArray("results"), true)
+            false -> pick(get("/search/movie?language=fr-FR&query=${enc(query)}").getJSONArray("results"), false)
+            null -> pick(get("/search/multi?language=fr-FR&query=${enc(query)}").getJSONArray("results"), null)
         }
+        return ask(q) ?: if (halves.isNotEmpty()) ask(q.split(Regex("""\s+[-–/]\s+"""))[0]) else null
     }
 
+    private fun readMatch(key: String): Pair<Int, Boolean>? =
+        sp.get("m|$key")?.takeIf { it != "-" }?.split("|")?.let { it[0].toInt() to (it[1] == "1") }
+
     /** Correspondance gardée sur l'appareil (« id|tv » ou « - » si introuvable). */
-    private suspend fun matchCached(key: String, title: String, year: String?, tv: Boolean?): Pair<Int, Boolean>? {
-        sp.get("m|$key")?.let { v -> return if (v == "-") null else v.split("|").let { it[0].toInt() to (it[1] == "1") } }
+    private suspend fun matchCached(key: String, title: String, year: String?, tv: Boolean?, url: String? = null): Pair<Int, Boolean>? {
+        if (sp.get("m|$key") != null) return readMatch(key)
         if (key in misses) return null
-        val r = gate.withPermit { withContext(Dispatchers.IO) { runCatching { search(title, year, tv) } } }
+        var r = gate.withPermit { withContext(Dispatchers.IO) { runCatching { search(title, year, tv) } } }
+        // plusieurs titres du même nom (remakes…) : l'année de la fiche du site départage
+        if (year == null && url != null && r.getOrNull()?.twins == true) {
+            val y = runCatching { siteYear?.invoke(url) }.getOrNull()
+            if (y != null) r = gate.withPermit { withContext(Dispatchers.IO) { runCatching { search(title, y, tv) } } }
+        }
         if (r.isFailure) { misses += key; return null }      // pas de réseau : on réessaiera au prochain lancement
         val m = r.getOrNull()
-        sp.put("m|$key", m?.let { "${it.first}|${if (it.second) 1 else 0}" } ?: "-")
-        return m
+        sp.put("m|$key", m?.let { "${it.id}|${if (it.tv) 1 else 0}" } ?: "-")
+        return m?.let { it.id to it.tv }
     }
 
     private fun parseInfo(id: Int, tv: Boolean, o: JSONObject): Info {
@@ -135,6 +174,12 @@ object Tmdb {
             id, tv, str(if (tv) "name" else "title") ?: "", str("overview"),
             img(str("poster_path"), "w500"), img(str("backdrop_path"), "w1280"), img(logo, "w500"),
             o.optDouble("vote_average", 0.0), str(if (tv) "first_air_date" else "release_date")?.take(4), genres, cast,
+            o.optJSONArray("seasons")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i ->
+                    val se = arr.getJSONObject(i)
+                    se.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }?.let { se.optInt("season_number") to IMG + "w500" + it }
+                }.toMap()
+            } ?: emptyMap(),
         )
     }
 
@@ -151,12 +196,29 @@ object Tmdb {
         }?.also { infos[key] = it }
     }
 
-    /** Infos TMDB d'une fiche du site (null si TMDB désactivé ou titre introuvable). */
+    /** Affiche d'un titre : celle de la saison si elle existe (chaque saison a la sienne), sinon celle du titre. */
+    private fun posterOf(info: Info, season: Int?): String? =
+        (season?.let { info.seasonPosters[it] } ?: info.poster)?.replace("/w500/", "/w342/")
+
+    /**
+     * Infos TMDB d'une fiche du site (null si TMDB désactivé ou titre introuvable).
+     * La fiche connaît l'année : si la carte de la liste s'était trompée de titre, son affiche est corrigée ici,
+     * et sinon la fiche reprend exactement l'affiche de la carte.
+     */
     suspend fun forDetail(d: Detail): Info? {
         if (!enabled) return null
-        val tv = d.langs.isNotEmpty()
-        val m = matchCached("d|${d.url}", d.title, d.year, tv) ?: return null
-        return info(m.first, m.second)
+        val key = "d|${d.url}"
+        val m = matchCached(key, d.title, d.year, tvFromUrl(d.url) ?: d.langs.isNotEmpty())
+        if (m == null) {
+            if (sp.get("m|$key") == "-") sp.put("p|${d.url}", "-")     // introuvable : image du site partout
+            return null
+        }
+        val inf = info(m.first, m.second) ?: return null
+        if (sp.get("p|${d.url}").let { it == null || it == "-" } || readMatch("c|${d.url}").let { it != null && it != m })
+            sp.put("p|${d.url}", posterOf(inf, seasonIn(d.title, d.url)) ?: "-")
+        sp.put("m|c|${d.url}", "${m.first}|${if (m.second) 1 else 0}")
+        byUrl[d.url] = inf
+        return inf
     }
 
     // ------------------------------------------------------------ affiches des listes
@@ -170,13 +232,13 @@ object Tmdb {
     suspend fun poster(item: MediaItem): String? {
         if (!enabled) return null
         sp.get("p|${item.url}")?.let { return it.takeIf { p -> p != "-" } }
-        val tv = when {
-            SEASON.containsMatchIn(item.title) || item.subtitle?.contains(Regex("(?i)saison|[ée]pisode")) == true -> true
-            else -> null
-        }
-        val m = matchCached("c|${item.url}", item.title, null, tv)
-        val p = m?.let { info(it.first, it.second) }?.poster?.replace("/w500/", "/w342/")
-        if (m == null || p != null) sp.put("p|${item.url}", p ?: "-")
+        val season = seasonIn(item.title, item.subtitle, item.url)
+        val tv = tvFromUrl(item.url) ?: if (season != null || item.subtitle?.contains(Regex("(?i)[ée]pisode")) == true) true else null
+        val key = "c|${item.url}"
+        val m = matchCached(key, item.title, yearIn(item.title, item.url), tv, item.url)
+        val p = m?.let { info(it.first, it.second) }?.let { posterOf(it, season) }
+        // réseau absent : rien n'est gardé, on réessaiera
+        if (p != null || sp.get("m|$key") == "-") sp.put("p|${item.url}", p ?: "-")
         return p
     }
 
