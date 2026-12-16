@@ -728,7 +728,10 @@ class PlayerActivity : Activity() {
     private val navAlive = object : Runnable {
         override fun run() {
             if (!navOn) return
-            if (SystemClock.elapsedRealtime() - navLast > 12_000) { js("navOff"); navEnd(); return }
+            // la page décide : un menu ouvert reste affiché (sinon Retour quittait le film au lieu de fermer le menu)
+            val idle = SystemClock.elapsedRealtime() - navLast
+            if (idle > 90_000) { js("navOff"); navEnd(); return }
+            if (idle > 12_000) js("navIdle")
             hoverFlip = !hoverFlip
             hover(navX + (if (hoverFlip) 1f else 0f), navY)
             ui.postDelayed(this, 1000)
@@ -786,17 +789,10 @@ class PlayerActivity : Activity() {
     private var seekTaps = 0
     private var lastSeekTap = 0L
     private var swallow = false
-    private val seekBox by lazy {
-        TextView(this).apply {
-            setTextColor(0xFFFFFFFF.toInt()); textSize = 20f; gravity = android.view.Gravity.CENTER
-            setPadding(48, 30, 48, 30)
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = 80f }
-            visibility = View.GONE
-            isClickable = false
-            root.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+    private val seekRipple by lazy {
+        SeekRipple(this).also { root.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
     }
-    private val hideSeekBox = Runnable { seekBox.visibility = View.GONE; seekTaps = 0 }
+    private val endSeekTaps = Runnable { seekTaps = 0 }
 
     /** L'appui retenu n'était pas un double appui : on le rend au lecteur. */
     private val releaseHeld = Runnable {
@@ -817,18 +813,13 @@ class PlayerActivity : Activity() {
         return if (x < 0.36f) -1 else if (x > 0.64f) 1 else 0
     }
 
-    private fun seekTap(side: Int) {
+    private fun seekTap(side: Int, x: Float, y: Float) {
         if (lastDur <= 0) return
         lastSeekTap = SystemClock.uptimeMillis()
         seekTaps = if (seekTaps != 0 && (seekTaps > 0) == (side > 0)) seekTaps + side else side
         js("seek", 10 * side)
-        seekBox.text = if (side > 0) "+${seekTaps * 10} s  ››" else "‹‹  −${-seekTaps * 10} s"
-        seekBox.layoutParams = (seekBox.layoutParams as FrameLayout.LayoutParams).apply {
-            gravity = android.view.Gravity.CENTER_VERTICAL or (if (side > 0) android.view.Gravity.RIGHT else android.view.Gravity.LEFT)
-            leftMargin = root.width / 9; rightMargin = root.width / 9
-        }
-        seekBox.visibility = View.VISIBLE
-        ui.removeCallbacks(hideSeekBox); ui.postDelayed(hideSeekBox, 800)
+        seekRipple.play(side, kotlin.math.abs(seekTaps) * 10, x, y)
+        ui.removeCallbacks(endSeekTaps); ui.postDelayed(endSeekTaps, 800)
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -840,7 +831,7 @@ class PlayerActivity : Activity() {
                 // second appui du même côté, ou appuis suivants (chacun ajoute 10 s)
                 if (again && (heldDown != null || SystemClock.uptimeMillis() - lastSeekTap < 700)) {
                     ui.removeCallbacks(releaseHeld); heldDown?.recycle(); heldDown = null
-                    swallow = true; seekTap(side)
+                    swallow = true; seekTap(side, e.x, e.y)
                     return true
                 }
                 if (heldDown != null) { ui.removeCallbacks(releaseHeld); releaseHeld.run() }

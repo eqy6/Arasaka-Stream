@@ -227,7 +227,10 @@ private fun DetailContent(entry: Entry, d: Detail) {
         players.isNotEmpty() -> "player|${bestPlayer.coerceAtLeast(0)}"
         else -> "web"
     }
-    fun wantsFocus(key: String) = entry.focusKey == key || initialTarget == key
+    // TV : la fiche s'ouvre sur son en-tête (affiche, résumé) ; ▼ ou OK mène ensuite au bouton conseillé
+    val targetFocus = remember { FocusRequester() }
+    fun wantsFocus(key: String) = entry.focusKey == key || (!isTvUi && initialTarget == key)
+    fun focusFor(key: String) = if (initialTarget == key) targetFocus else null
 
     // Sections communes TV / téléphone : reprendre, langue, épisodes, lecteurs, saisons, options
     val body: @Composable () -> Unit = {
@@ -242,7 +245,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     } + (prog.meta.playerName?.let { "  ·  $it" } ?: "")
                     Row(Modifier.padding(rowPadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Chip(label, { scope.launch { resumeProgress(ctx, prog) { m, seek -> castOrPlay(m, seek) } } },
-                            requestInitialFocus = wantsFocus("resume"), onFocused = { entry.focusKey = "resume" })
+                            focusRequester = focusFor("resume"), requestInitialFocus = wantsFocus("resume"), onFocused = { entry.focusKey = "resume" })
                         Chip("Retirer", { Profiles.removeProgress(d.url) })
                     }
                 }
@@ -264,7 +267,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 // ---- Épisodes (✓ = vu, ● = en cours)
                 if (lang != null && lang.episodes.isNotEmpty()) {
                     RowTitle(if (episode != null) "Épisodes · sélection : ${episode.name}" else "Épisodes")
-                    LazyRow(state = rememberLazyListState(), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = rowPadding) {
+                    LazyRow(state = rememberLazyListState((epIdx - 1).coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = rowPadding) {
                         itemsIndexed(lang.episodes, key = { i, e -> "${lang.lang}|$i|${e.name}" }) { i, ep ->
                             val key = "ep|$i"
                             val seen = Profiles.isSeen(d.url, lang.lang, ep.name)
@@ -274,7 +277,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                                 (if (seen) "✓ " else "") + name,
                                 { epIdx = i; focusPlayersTick++ },
                                 selected = i == epIdx,
-                                dot = inProgress,
+                                dot = inProgress, focusRequester = focusFor(key),
                                 requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key },
                             )
                         }
@@ -299,7 +302,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                             val key = "player|$i"
                             Chip(
                                 "▶  ${p.name}" + if (i == bestPlayer) "  ★" else "", { play(i, p) },
-                                focusRequester = if (i == 0) firstPlayerFocus else null,
+                                focusRequester = focusFor(key) ?: if (i == 0) firstPlayerFocus else null,
                                 requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key },
                             )
                         }
@@ -338,7 +341,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                         onFocused = { entry.focusKey = "list" }, requestInitialFocus = entry.focusKey == "list")
                     if (com.tvstream.app.ui.LocalIsTv.current) Chip("Ouvrir la page en mode web", {
                         PlayerActivity.start(ctx, d.url, Prefs.baseUrl, PlayerActivity.MODE_WEB, d.title)
-                    }, requestInitialFocus = wantsFocus("web"), onFocused = { entry.focusKey = "web" })
+                    }, focusRequester = focusFor("web"), requestInitialFocus = wantsFocus("web"), onFocused = { entry.focusKey = "web" })
                 }
                 // ligne à part : le bouton s'affiche toujours en entier
                 if (d.langs.isEmpty()) {
@@ -414,19 +417,22 @@ private fun DetailContent(entry: Entry, d: Detail) {
     }
 
     val scroll = rememberScrollState()
-    // à l'ouverture : en-tête visible (le focus initial sur les lecteurs faisait défiler la page) ;
-    // seulement quand la cible est dans la première ligne (film, reprise), sinon elle serait cachée
-    LaunchedEffect(d.url) {
-        if (entry.focusKey == null && (prog != null || d.langs.isEmpty())) { kotlinx.coroutines.delay(350); scroll.animateScrollTo(0) }
-    }
     Box(Modifier.fillMaxSize()) {
         backImg?.let { Backdrop(it, sharp = tm?.backdrop != null) }
         val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
         val headerFr = remember { androidx.compose.ui.focus.FocusRequester() }
         val upScope = rememberCoroutineScope()
+        var headerFocused by remember { mutableStateOf(false) }
+        // ouverture directe sur le haut de la fiche, sans passer par les boutons
+        LaunchedEffect(Unit) { if (entry.focusKey == null) runCatching { headerFr.requestFocus() } }
         Column(Modifier.fillMaxSize()
             // ▲ sur la première rangée de boutons : rien au-dessus de sélectionnable → on remonte voir toute la fiche
             .onPreviewKeyEvent { e ->
+                if (headerFocused && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                    (e.key == androidx.compose.ui.input.key.Key.DirectionDown || e.key == androidx.compose.ui.input.key.Key.DirectionCenter || e.key == androidx.compose.ui.input.key.Key.Enter)) {
+                    if (entry.focusKey != null || runCatching { targetFocus.requestFocus() }.isFailure || headerFocused) focusMgr.moveFocus(androidx.compose.ui.focus.FocusDirection.Down)
+                    return@onPreviewKeyEvent true
+                }
                 if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || e.key != androidx.compose.ui.input.key.Key.DirectionUp) return@onPreviewKeyEvent false
                 if (focusMgr.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)) return@onPreviewKeyEvent true
                 upScope.launch { scroll.animateScrollTo(0) }
@@ -436,7 +442,6 @@ private fun DetailContent(entry: Entry, d: Detail) {
             .verticalScroll(scroll).padding(bottom = 40.dp)) {
             // ---- En-tête : affiche à gauche, infos à droite (comme la PS4)
             // l'en-tête peut prendre le focus : flèche haut depuis les boutons → on remonte voir toute la fiche
-            var headerFocused by remember { mutableStateOf(false) }
             val headerScope = rememberCoroutineScope()
             Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 22.dp)
                 .clip(RoundedCornerShape(18.dp))

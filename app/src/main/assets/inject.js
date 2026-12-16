@@ -117,6 +117,7 @@
     if (cmd === 'navMove') { navMove(val); return; }
     if (cmd === 'navOk') { navOk(); return; }
     if (cmd === 'navBack') { navBack(); return; }
+    if (cmd === 'navIdle') { navIdle(); return; }
     var v = mainVideo(); if (!v) return;
     try {
       if (cmd === 'toggle') { if (v.paused) v.play(); else v.pause(); }
@@ -339,7 +340,7 @@
 
   // 7) Télécommande : navigation de bouton en bouton dans les lecteurs (▲▼◀▶, OK, Retour), menus compris.
   //    La page choisit l'élément et l'entoure ; l'app fait le vrai survol / clic aux coordonnées envoyées.
-  var nav = null;   // { el, x, ring, stack, timer }
+  var nav = null;   // { el, seek, x, pos, ring, timer, base, names, inMenu, opener, trail, before, want, idle }
   var NAV_SEL = 'button,a[href],select,input:not([type=hidden]),[role=button],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=option],[role=switch],[role=tab],[role=radio],[role=slider],[tabindex]:not([tabindex="-1"]),.jw-icon,.vjs-control,.plyr__control';
   // plein écran (déjà le cas), image dans l'image, diffusion : sans intérêt sur la TV
   var NAV_SKIP = /full-?_?screen|plein.?.?cran|picture.?in.?picture|\bpip\b|airplay|chromecast|\bcast\b|jw-logo/i;
@@ -370,6 +371,8 @@
       if (p.scrollHeight > p.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(p).overflowY)) return p;
     return null;
   }
+  // zone qui s'élargit au survol (bouton du son + sa réglette) : c'est le bouton qu'on entoure, pas la zone
+  function wraps(o, b) { return !o.seek && !o.sem && b.el.tagName === 'BUTTON' && o.r.width < innerWidth * 0.25 && o.r.height < innerHeight * 0.12; }
   function navList() {
     var out = [], W = innerWidth, H = innerHeight;
     (function walk(root) {
@@ -389,6 +392,7 @@
         var r = el.getBoundingClientRect();
         if (r.width < 10 || r.height < 2 || r.width * r.height > W * H * 0.35) continue;
         if (NAV_SKIP.test(navName(el))) continue;
+        if (/^\s*(upload|paste) subtitle/i.test(el.textContent || '')) continue;   // demande un fichier ou un clavier
         if (/^\s*-?\d+:\d\d(:\d\d)?\s*$/.test(el.textContent || '')) continue;   // temps écoulé / durée : pas un bouton
         var slider = el.getAttribute('role') === 'slider' || el.type === 'range' || /slider|progress|seek|timeline/i.test(navName(el));
         // barre de progression sans nom : très large et fine, sans texte (un clic dessus ferait sauter le film)
@@ -403,7 +407,7 @@
           var h = deepHit(c.x, c.y);
           if (!slider && !(h && inside(h, el))) continue;
         }
-        out.push({ el: el, r: r, seek: slider, sc: sc, off: off });
+        out.push({ el: el, r: r, seek: slider, sc: sc, off: off, sem: ok });
       }
     })(document);
     // film pas encore lancé : image « Play » posée au milieu sur un fond cliquable plein écran (Voe)
@@ -421,13 +425,13 @@
       var kids = 0;
       for (var i = 0; i < out.length; i++) {
         var b = out[i]; if (b === a) continue;
-        if (inside(b.el, a.el)) { if (!a.seek) kids++; }
+        if (inside(b.el, a.el)) { if (!a.seek) kids++; if (wraps(a, b)) return false; }
       }
       if (kids >= 2) return false;
       for (var j = 0; j < out.length; j++) {
         var o = out[j]; if (o === a || !inside(a.el, o.el)) continue;
         var n = 0; for (var k = 0; k < out.length; k++) if (out[k] !== o && inside(out[k].el, o.el)) n++;
-        if (o.seek || n < 2) return false;
+        if (o.seek || (n < 2 && !wraps(o, a))) return false;
       }
       return true;
     });
@@ -446,18 +450,43 @@
   }, false);
   function navDraw(quiet) {
     if (!nav || !nav.el) return;
-    var r = nav.el.getBoundingClientRect(), c = center(r), p = 5;
-    var s = nav.ring.style;
-    s.left = (r.left - p) + 'px'; s.top = (r.top - p) + 'px'; s.width = (r.width + 2 * p) + 'px'; s.height = (r.height + 2 * p) + 'px';
+    var r = nav.el.getBoundingClientRect(), c = center(r), p = 5, s = nav.ring.style;
+    var w = r.width + 2 * p, h = r.height + 2 * p, rad = parseFloat(getComputedStyle(nav.el).borderTopLeftRadius) || 5;
+    if (!nav.seek && !nav.inMenu) { w = Math.max(w, 44); h = Math.max(h, 44); }       // petite icône : cadre carré régulier
+    var key = [c.x, c.y, w, h].map(Math.round).join();
+    if (nav.drawn !== key) {
+      nav.drawn = key;
+      // toujours entier à l'écran (boutons collés au bord)
+      var x1 = Math.max(3, c.x - w / 2), y1 = Math.max(3, c.y - h / 2);
+      w = Math.min(innerWidth - 3, c.x + w / 2) - x1; h = Math.min(innerHeight - 3, c.y + h / 2) - y1;
+      s.left = x1 + 'px'; s.top = y1 + 'px'; s.width = w + 'px'; s.height = h + 'px';
+      s.borderRadius = Math.min(rad + p, h / 2) + 'px';
+    }
     s.display = 'block';
+    var moved = !nav.pos || Math.abs(nav.pos.x - c.x) + Math.abs(nav.pos.y - c.y) > 3;
     nav.pos = c;
-    if (!quiet) navSend('focus', c.x, c.y);
+    if (!quiet || moved) navSend('focus', c.x, c.y);
+  }
+  // le cadre suit le bouton image par image pendant les animations du lecteur
+  function follow(ms) {
+    if (!nav) return;
+    var run = nav.until > Date.now(); nav.until = Date.now() + ms;
+    if (run) return;
+    (function step() {
+      if (!nav || Date.now() > nav.until) return;
+      if (nav.el && nav.el.isConnected && nav.el.getBoundingClientRect().width > 0) navDraw(true);
+      requestAnimationFrame(step);
+    })();
   }
   function navFocus(it) {
     nav.el = it.el; nav.seek = it.seek;
     if (it.off) it.el.scrollIntoView({ block: 'center' });
+    else if (it.sc) {                            // ligne coupée en haut ou en bas de la liste : entièrement visible
+      var b = it.sc.getBoundingClientRect(), q = it.el.getBoundingClientRect();
+      if (q.bottom + 8 > b.bottom) it.sc.scrollTop += q.bottom + 8 - b.bottom; else if (q.top - 8 < b.top) it.sc.scrollTop -= b.top - q.top + 8;
+    }
     if (!it.seek) nav.x = center(it.el.getBoundingClientRect()).x;
-    navDraw();
+    navDraw(); follow(700);
   }
   function nearest(list, p) {
     var best = null, bd = 1e9;
@@ -497,38 +526,128 @@
       var ring = document.createElement('div'); ring.__tvring = true;
       ring.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;border:3px solid #fff;border-radius:10px;box-shadow:0 0 0 2px #e50914,0 0 14px rgba(0,0,0,.8);box-sizing:border-box;display:none';
       document.documentElement.appendChild(ring);
-      nav = { el: null, ring: ring, stack: [], x: 0 };
+      nav = { el: null, ring: ring, x: 0, inMenu: false, trail: [], before: [], want: 0, until: 0, idle: 0 };
+      setBase(list);
       navSend('on', 0, 0);
       // bouton lecture / pause du bas d'abord ; vidéo pas encore lancée : le gros bouton du milieu
       var started = mainVideo().currentTime > 0;
       var play = list.filter(function (it) { return it.mid; })[0] || list.filter(function (it) { return !it.off && !it.seek && /play|pause|lecture/i.test(navName(it.el)) && !/playlist|playback.?(rate|speed)/i.test(navName(it.el)); })
         .sort(function (a, b) { return started ? b.r.top - a.r.top : b.r.width * b.r.height - a.r.width * a.r.height; })[0];
       navFocus(play || nearest(list, { x: innerWidth * 0.05, y: innerHeight * 0.95 }) || list[0]);
-      nav.timer = setInterval(function () {
-        if (!nav) return;
-        if (nav.el.isConnected && navShown(nav.el) && nav.el.getBoundingClientRect().width > 0) { navDraw(true); return; }
-        var n = nearest(navList(), nav.pos); if (n) navFocus(n); else nav.ring.style.display = 'none';
-      }, 600);
+      nav.timer = setInterval(navSync, 350);
     })();
   }
   function navStop() { if (!nav) return; clearInterval(nav.timer); nav.ring.remove(); nav = null; hideAgain(); navSend('off', 0, 0); }
+  function txt(e) { return (e.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+
+  // --- Menus (réglages, qualité, sous-titres…) : reconnus à leur contenu, pas à un délai (TV lentes)
+  function sig(el) { var n = el.getAttribute('aria-label') || el.getAttribute('title'); return n ? el.tagName + '|' + n : ''; }
+  function setBase(list) { nav.base = list.map(function (i) { return i.el; }); nav.names = nav.base.map(sig); }
+  /** Boutons du menu ouvert, ou null : éléments apparus depuis le début, regroupés à part de la barre, sur plusieurs lignes. */
+  function menuItems(list) {
+    if (!nav.base.some(function (e) { return e.isConnected; })) { setBase(list); nav.inMenu = false; return null; }   // lecteur rechargé
+    var bar = new Set(), v = mainVideo();
+    nav.base.concat(v ? [v] : []).forEach(function (e) { if (e.isConnected) for (var p = up(e); p && !bar.has(p); p = up(p)) bar.add(p); });
+    var groups = [];
+    list.forEach(function (it) {
+      if (nav.base.indexOf(it.el) >= 0) return;
+      var n = sig(it.el); if (n && nav.names.indexOf(n) >= 0) return;
+      var root = it.el; while (up(root) && !bar.has(up(root))) root = up(root);
+      var g = groups.filter(function (g) { return g.root === root; })[0];
+      if (!g) groups.push(g = { root: root, items: [] });
+      g.items.push(it);
+    });
+    var best = null;
+    groups.forEach(function (g) {
+      // lecture, son… : la barre vient d'apparaître (film lancé depuis la télécommande), pas un menu
+      if (g.items.some(function (i) { return /\|(play|pause|mute|unmute|lecture|lire|muet)\b/i.test(sig(i.el)); })) {
+        g.items.forEach(function (i) { nav.base.push(i.el); nav.names.push(sig(i.el)); }); return;
+      }
+      var ys = g.items.map(function (i) { return center(i.r).y; });
+      if (g.items.length < 2 || Math.max.apply(null, ys) - Math.min.apply(null, ys) < 12) return;   // une seule ligne : boutons, pas un menu
+      if (!best || g.items.length > best.length) best = g.items;
+    });
+    return best;
+  }
+  function common(a, b) { var i = 0; while (i < a.length && a[i] === b[i]) i++; return i; }
+  /** Entre dans le menu (ou le sous-menu) : français, réglage d'où l'on vient, choix actuel, sinon première ligne. */
+  function enterMenu(items) {
+    items = items.slice().sort(function (a, b) { return Math.abs(a.r.top - b.r.top) > 6 ? a.r.top - b.r.top : a.r.left - b.r.left; });
+    var last = nav.trail[nav.trail.length - 1] || '', head = txt(items[0].el);
+    // en-tête de sous-menu (« ‹ Quality », qui reprend le nom du bouton appuyé) : c'est un retour, on commence dessous
+    if (items.length > 1 && (/\bback\b|retour/i.test(navName(items[0].el)) || (head.length > 2 && last.indexOf(head) >= 0 && last !== head))) {
+      var hy = center(items[0].r).y, rest = items.filter(function (i) { return Math.abs(center(i.r).y - hy) > 12; });
+      items = rest.length ? rest : items.slice(1);
+    }
+    var frs = items.filter(function (i) { var t = txt(i.el); return t.length < 60 && /^(french|fran[cç]ais|fr\b|vostfr|vf\b)/i.test(t); });
+    // plusieurs fichiers français (Vidora) : ceux d'OpenSubtitles d'abord, les autres sont souvent mal étiquetés (arabe, coréen…)
+    var fr = frs.filter(function (i) { return /opensub/i.test(txt(i.el)); })[0]
+      || frs.filter(function (i) { return !/natsuki/i.test(txt(i.el)); })[0] || frs[0];
+    var from = null;
+    for (var t = nav.trail.length - 1; t >= 0 && !from; t--) {
+      var bl = 3;
+      items.forEach(function (i) { var l = common(txt(i.el), nav.trail[t]); if (l > bl) { bl = l; from = i; } });
+    }
+    var on = items.filter(function (i) { return i.el.getAttribute('role') !== 'switch' && (i.el.getAttribute('aria-checked') === 'true' || i.el.getAttribute('aria-selected') === 'true' || i.el.querySelector('[class*="lucide-check"]')); })[0];
+    navFocus(fr || from || on || items[0]);
+  }
+  /** Remet la sélection au bon endroit quand le lecteur change (menu ouvert, sous-menu, choix fait, menu refermé). */
+  function navSync() {
+    if (!nav) return;
+    var list = navList(), m = menuItems(list), recent = Date.now() < nav.want;
+    if (m && (nav.inMenu || recent)) {
+      nav.inMenu = true; nav.gone = 0;
+      var fresh = recent ? m.filter(function (i) { return nav.before.indexOf(i.el) < 0; }) : [];
+      var here = m.some(function (i) { return i.el === nav.el; });
+      if (fresh.length >= 2 && (!here || nav.before.indexOf(nav.el) >= 0)) enterMenu(fresh);
+      else if (!here) enterMenu(m);
+      else navDraw(true);
+      return;
+    }
+    if (nav.inMenu) {                            // menu refermé : retour sur le bouton qui l'avait ouvert
+      // entre deux sous-menus, le menu disparaît un instant : attendre avant de le croire refermé
+      nav.gone = nav.gone || Date.now();
+      if (Date.now() - nav.gone < (recent ? 900 : 300)) { if (!nav.el.isConnected) nav.ring.style.display = 'none'; return; }
+      nav.gone = 0;
+      nav.inMenu = false; nav.trail = []; nav.want = 0;
+      var op = opener(list) || nearest(list, nav.pos);
+      if (op) navFocus(op);
+      return;
+    }
+    if (nav.el.isConnected && navShown(nav.el) && nav.el.getBoundingClientRect().width > 0) { navDraw(true); return; }
+    var n = nearest(list, nav.pos); if (n) navFocus(n); else nav.ring.style.display = 'none';
+  }
+  function opener(list) {
+    var o = nav.opener; if (!o) return null;
+    return list.filter(function (i) { return i.el === o.el; })[0] || (o.sig && list.filter(function (i) { return sig(i.el) === o.sig; })[0]) || null;
+  }
   function navMove(dir) {          // 0 ▲  1 ▼  2 ◀  3 ▶
     if (!nav) return;
+    nav.idle = 0;
     if (nav.seek && dir >= 2) { act('seek', dir === 2 ? -10 : 10); return; }
+    var list = navList(), m = menuItems(list), menu = nav.inMenu && m;
+    if (nav.inMenu ? !m : dir < 2 && Date.now() < nav.want - 1500) { navSync(); return; }   // menu en train de changer ou de s'ouvrir
+    if (menu) {                                  // menu ouvert : on n'en sort qu'avec Retour
+      if (!m.some(function (i) { return i.el === nav.el; })) { enterMenu(m); return; }
+      list = m;
+    }
+    nav.want = 0;
     var c = nav.el.getBoundingClientRect(), cc = center(c), cs = scroller(nav.el);
     if (nav.seek) cc.x = nav.x || cc.x;
     var best = null, bs = 1e9;
-    navList().forEach(function (it) {
+    list.forEach(function (it) {
       if (it.el === nav.el) return;
+      // barre du film sur la même ligne que les boutons (Voe) : ◀▶ y déplacerait le film, les boutons suivants seraient inaccessibles
+      if (it.seek && list.some(function (o) { return !o.seek && Math.abs(center(o.r).y - center(it.r).y) < 12; })) return;
       if (it.off && it.sc !== cs) return;
       var r = it.r, p = center(r), d, gap, side;
       if (dir < 2) {
         d = dir ? p.y - cc.y : cc.y - p.y; if (d < Math.min(c.height, r.height) * 0.5 + 1) return;
         gap = Math.max(0, r.left - cc.x, cc.x - r.right); side = it.seek ? 0 : Math.abs(p.x - cc.x) * 0.15;
-        d += gap * (cs && it.sc === cs ? 0.15 : 1.5) + (cs && it.sc === cs ? side * 0.2 : side);   // liste ouverte : ligne par ligne
+        d += menu ? gap * 0.15 + side * 0.2 : gap * 1.5 + side;      // menu : ligne par ligne
       } else {
         d = dir === 3 ? p.x - cc.x : cc.x - p.x; if (d < 3) return;
-        gap = Math.max(0, r.top - c.bottom, c.top - r.bottom); if (gap > c.height * 1.5 || it.seek) return;
+        gap = Math.max(0, r.top - c.bottom, c.top - r.bottom); if (gap > (menu ? 0 : c.height * 1.5) || it.seek) return;
         d += gap * 4 + Math.abs(p.y - cc.y);
       }
       if (it.sc && it.sc === cs) d *= 0.6;      // rester dans la liste ouverte
@@ -538,41 +657,19 @@
   }
   function navOk() {
     if (!nav) return;
+    nav.idle = 0;
     if (nav.seek) { navSend('toggle', 0, 0); return; }
     forced = [];                                 // le choix fait à la main (qualité…) n'est plus modifié par l'app
-    var before = navList().map(function (i) { return i.el; }), old = nav.el, pos = nav.pos;
-    navSend('click', pos.x, pos.y);
-    var n = 0;
-    (function after() {
-      setTimeout(function () {
-        if (!nav) return;
-        var list = navList(), fresh = list.filter(function (i) { return before.indexOf(i.el) < 0; });
-        if (fresh.length >= 2) {                 // un menu s'est ouvert : on entre dedans
-          if (!nav.stack.length) nav.base = before;
-          nav.stack.push(old);
-          fresh.sort(function (a, b) { return a.r.top - b.r.top || a.r.left - b.r.left; });
-          var txt = function (e) { return (e.textContent || '').trim().toLowerCase(); };
-          // en-tête de sous-menu (« ‹ Quality », qui reprend le nom du bouton appuyé) : c'est un retour, on commence dessous
-          var head = txt(fresh[0].el);
-          if (/\bback\b|retour/i.test(navName(fresh[0].el)) || (head.length > 2 && txt(old).indexOf(head) >= 0)) fresh.shift();
-          // liste de langues : directement sur le français, où qu'il soit dans la liste
-          var frs = fresh.filter(function (i) { var t = txt(i.el); return t.length < 60 && /^(french|fran[cç]ais|fr\b|vostfr|vf\b)/i.test(t); });
-          // plusieurs fichiers français (Vidora) : ceux d'OpenSubtitles d'abord, les autres sont souvent mal étiquetés (arabe, coréen…)
-          var fr = frs.filter(function (i) { return /opensub/i.test(txt(i.el)); })[0]
-            || frs.filter(function (i) { return !/natsuki/i.test(txt(i.el)); })[0] || frs[0];
-          var on = fresh.filter(function (i) { return i.el.getAttribute('role') !== 'switch' && (i.el.getAttribute('aria-checked') === 'true' || i.el.getAttribute('aria-selected') === 'true'); })[0];
-          navFocus(fr || on || fresh[0]);
-          return;
-        }
-        var still = list.filter(function (i) { return i.el === old; })[0];
-        if (still) { if (n++ < 1) after(); else navDraw(); return; }
-        // choix fait, menu refermé : retour sur le bouton qui l'avait ouvert
-        var op = nav.stack.length && !menuOpen(list) && list.filter(function (i) { return i.el === nav.stack[0]; })[0];
-        if (op) { nav.stack = []; navFocus(op); return; }
-        var near = nearest(list, pos); if (near) navFocus(near);
-        if (n++ < 2) after();
-      }, 400);
-    })();
+    var list = navList(), m = menuItems(list);
+    if (nav.inMenu && !m) return;                // menu en train de changer
+    if (!(nav.inMenu && m)) { nav.inMenu = false; nav.trail = []; nav.opener = { el: nav.el, sig: sig(nav.el) }; }
+    nav.before = list.map(function (i) { return i.el; });
+    nav.trail.push(txt(nav.el));
+    nav.want = Date.now() + 3000;
+    navDraw();                                   // position à jour avant d'appuyer
+    navSend('click', nav.pos.x, nav.pos.y);
+    follow(1200);
+    [150, 250, 500, 800].forEach(function (d) { setTimeout(navSync, d); });
   }
   function emptySpot(y) {
     var list = navList();
@@ -582,24 +679,35 @@
     }
     return null;
   }
-  function menuOpen(list) { return list.length >= nav.base.length + 2; }
+  /** Referme le menu ouvert : bouton qui l'a ouvert, puis touche Échap, puis zone vide de la barre. */
+  function closeMenu() {
+    if (nav.closing) return;
+    nav.closing = true; nav.want = 0;
+    var step = 0;
+    (function shut() {
+      if (!nav) return;
+      var list = navList();
+      if (!menuItems(list) || step > 3) { nav.closing = false; if (step > 3) navStop(); else { nav.inMenu = true; navSync(); } return; }
+      var op = opener(list), p = null;
+      if (step === 1) { try { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true })); } catch (e) {} }
+      else if (op && step !== 2) p = center(op.r);
+      else p = emptySpot(op ? center(op.r).y : innerHeight * 0.93);
+      if (p) navSend('click', p.x, p.y);
+      step++;
+      setTimeout(shut, 450);
+    })();
+  }
   function navBack() {
     if (!nav) return;
-    var list = navList();
-    if (nav.stack.length && !menuOpen(list)) nav.stack = [];      // déjà refermé par le choix
-    while (nav.stack.length) {                   // menu ouvert : rappuyer sur le bouton qui l'a ouvert le referme
-      var o = nav.stack.pop(), it = list.filter(function (i) { return i.el === o; })[0];
-      if (it && it.el !== nav.el) {
-        nav.stack = []; navFocus(it);
-        var step = 0;
-        (function shut() {
-          var p = step === 0 ? nav.pos : emptySpot(nav.pos.y);      // 1) le bouton, 2) à côté (zone vide de la barre)
-          if (p) navSend('click', p.x, p.y);
-          setTimeout(function () { if (nav && nav.el === it.el && ++step < 3 && menuOpen(navList())) shut(); }, 700);
-        })();
-        return;
-      }
-    }
+    nav.idle = 0;
+    if (nav.closing) return;
+    if (nav.opener && (nav.inMenu || menuItems(navList()))) closeMenu(); else navStop();
+  }
+  /** Plus de touche depuis un moment (appel chaque seconde) : on cache les boutons, sauf pendant la lecture d'un menu. */
+  function navIdle() {
+    if (!nav) return;
+    if (nav.closing || (nav.inMenu && ++nav.idle < 60)) return;
+    if (nav.inMenu && nav.idle < 70) { closeMenu(); return; }
     navStop();
   }
 
