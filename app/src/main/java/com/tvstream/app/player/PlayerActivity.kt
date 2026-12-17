@@ -144,7 +144,7 @@ class PlayerActivity : Activity() {
     private val hideCursor = Runnable { if (playing && videoDetected) cursor.shown = false }
     private val hideHint = Runnable { hint.visibility = View.GONE }
 
-    private val injectJs by lazy { "window.__tvEnhance=${Prefs.sharpen};window.__tvIsTv=$isTv;" + assets.open("inject.js").bufferedReader().use { it.readText() } }
+    private val injectJs by lazy { "window.__tvEnhance=${Prefs.sharpen};window.__tvIsTv=$isTv;window.__tvFluxoraOn=$isFluxora;" + assets.open("inject.js").bufferedReader().use { it.readText() } }
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main + kotlinx.coroutines.SupervisorJob())
 
     /** Plein écran total : sous l'encoche / la caméra et sans barres système (sinon la vidéo est décalée). */
@@ -266,8 +266,10 @@ class PlayerActivity : Activity() {
                 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>
                 </head><body><iframe data-tvtheater="1" src="${startUrl.replace("\"", "%22")}" allowfullscreen allow="autoplay; fullscreen; encrypted-media"></iframe></body></html>"""
             web.loadDataWithBaseURL(referer, html, "text/html", "utf-8", null)
-            ui.postDelayed({ if (!videoDetected) overlay.visibility = View.GONE }, 4000)
-            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) fallbackToWeb() }, 35_000)
+            // Fluxora : on garde « Chargement du lecteur… » pendant l'ouverture automatique de la pub en fond
+            // (sinon son gate « Lire maintenant » apparaîtrait) ; on laisse un peu plus de temps au déblocage.
+            if (!isFluxora) ui.postDelayed({ if (!videoDetected) overlay.visibility = View.GONE }, 4000)
+            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) fallbackToWeb() }, if (isFluxora) 45_000 else 35_000)
         } else {
             val headers = HashMap<String, String>()
             if (referer != null) headers["Referer"] = referer
@@ -291,6 +293,7 @@ class PlayerActivity : Activity() {
             if (!isEmbed) recordOutcome(true)
             ui.post {
                 if (playing) { cursor.shown = false; js("theater", 1) }
+                if (isFluxora) js("fluxStop")      // vidéo lancée : stoppe l'auto-clic du gate Fluxora
                 overlay.visibility = View.GONE
                 if (seekTo > 5 && !seekDone) {
                     seekDone = true
@@ -355,6 +358,10 @@ class PlayerActivity : Activity() {
 
         @JavascriptInterface
         fun onEnded() { ui.post { startNextCountdown() } }
+
+        /** Fluxora : ouvrir la pub du gate dans une WebView invisible (débloque la lecture sans la montrer). */
+        @JavascriptInterface
+        fun onAdOpen(url: String) { ui.post { loadAdInBackground(url) } }
 
         @JavascriptInterface
         fun onVideoHost(host: String, duration: Double) { if (mode != MODE_PAGE) android.util.Log.i("TVStream", "VIDEO_HOST $host dur=$duration") }
@@ -643,6 +650,60 @@ class PlayerActivity : Activity() {
         """.trimIndent(), null)
         if (isTv) { cursor.shown = true; cursor.center() }
         toast(if (isTv) "Ce lecteur ne démarre pas en plein écran : mode web activé (curseur)" else "Ce lecteur ne démarre pas en plein écran : page web affichée")
+    }
+
+    // ------------------------------------------------------------ Fluxora : pub ouverte en fond, invisible
+    private val adWebs = java.util.concurrent.CopyOnWriteArrayList<WebView>()
+    private var adOpenCount = 0
+
+    /**
+     * Le gate Fluxora ne libère la vidéo qu'après l'ouverture d'une pub dans un nouvel onglet (il vérifie l'ouverture
+     * côté serveur). On la charge dans une WebView 1×1 invisible, filtrée par l'adblock et détruite après quelques
+     * secondes : le serveur enregistre l'ouverture, la lecture se débloque, l'utilisateur ne voit jamais la pub.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun loadAdInBackground(url: String) {
+        if (!isFluxora || isFinishing || isDestroyed) return
+        if (adOpenCount >= 4) return      // garde-fou : certains titres demandent 2-3 ouvertures
+        adOpenCount++
+        android.util.Log.i("TVStream", "pub Fluxora en fond : $url")
+        val w = runCatching { WebView(this) }.getOrNull() ?: return
+        with(w.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = true      // aucun son de pub
+            userAgentString = web.settings.userAgentString
+        }
+        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean = false
+            override fun onJsAlert(view: WebView, u: String, message: String, result: JsResult): Boolean { result.cancel(); return true }
+            override fun onJsConfirm(view: WebView, u: String, message: String, result: JsResult): Boolean { result.cancel(); return true }
+        }
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (AdBlocker.isBlocked(request.url.toString(), request.isForMainFrame)) return AdBlocker.emptyResponse()
+                return null
+            }
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val s = request.url.scheme ?: ""
+                return s != "http" && s != "https"       // bloque intent:// market:// etc.
+            }
+        }
+        root.addView(w, 0, FrameLayout.LayoutParams(1, 1))
+        w.alpha = 0f
+        adWebs.add(w)
+        val referer = Uri.parse(startUrl).let { "${it.scheme ?: "https"}://${it.host}/" }
+        runCatching { w.loadUrl(url, hashMapOf("Referer" to referer)) }
+        ui.postDelayed({ destroyAdWeb(w) }, 7000)
+    }
+
+    private fun destroyAdWeb(w: WebView) {
+        adWebs.remove(w)
+        runCatching {
+            (w.parent as? ViewGroup)?.removeView(w)
+            w.stopLoading(); w.loadUrl("about:blank"); w.destroy()
+        }
     }
 
     // ------------------------------------------------------------ télécommande
@@ -956,6 +1017,7 @@ class PlayerActivity : Activity() {
         scope.cancel()
         if (current?.get() === this) current = null
         ui.removeCallbacksAndMessages(null)
+        adWebs.toList().forEach { destroyAdWeb(it) }
         (web.parent as? ViewGroup)?.removeView(web)
         web.stopLoading()
         web.destroy()

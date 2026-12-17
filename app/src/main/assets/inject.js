@@ -3,11 +3,52 @@
   if (window.__tvInjected) return;
   window.__tvInjected = true;
 
-  // 1) Pas de popups / nouveaux onglets
-  try {
-    var noop = function () { return null; };
-    Object.defineProperty(window, 'open', { value: noop, writable: false, configurable: false });
-  } catch (e) { try { window.open = function () { return null; }; } catch (e2) {} }
+  // Lecteur Fluxora (moteur Zenix) : son gate n'ouvre la vidéo qu'après une pub ouverte dans un nouvel onglet.
+  // Sur sa page uniquement, on n'interdit pas window.open : la pub est chargée sans être vue (WebView cachée côté app),
+  // ce qui débloque la lecture sans que l'utilisateur voie quoi que ce soit. Partout ailleurs : pas de pop-ups.
+  var IS_FLUX = (window.__tvFluxoraOn === true) && /(^|\.)fluxora\.sbs$/i.test(location.hostname || '');
+
+  var fluxLoaded = {};
+  function fluxMaybeLoad(u) {
+    try {
+      if (!u) return; u = String(u);
+      if (!/^https?:\/\//i.test(u)) return;        // 'about:blank' / '' : rien à charger
+      if (fluxLoaded[u]) return; fluxLoaded[u] = 1;
+      bridge('onAdOpen', u);                        // → app : charge la pub dans une WebView invisible
+    } catch (e) {}
+  }
+  // la pub "revient" : le gate revérifie l'ouverture quand le focus/visibilité change
+  function fluxNudge() {
+    try { document.dispatchEvent(new Event('visibilitychange')); } catch (e) {}
+    try { window.dispatchEvent(new Event('focus')); } catch (e) {}
+    try { window.dispatchEvent(new Event('pageshow')); } catch (e) {}
+  }
+  function fluxStub() {
+    var s = {
+      closed: false, opener: null,
+      focus: function () {}, blur: function () {}, close: function () { s.closed = true; },
+      postMessage: function () {}, document: { write: function () {}, close: function () {}, open: function () {} }
+    };
+    var href = 'about:blank';
+    var loc = {};
+    function setHref(v) { href = String(v); fluxMaybeLoad(href); }
+    try { Object.defineProperty(loc, 'href', { get: function () { return href; }, set: setHref, configurable: true }); } catch (e) {}
+    loc.replace = function (v) { setHref(v); };
+    loc.assign = function (v) { setHref(v); };
+    try { Object.defineProperty(s, 'location', { get: function () { return loc; }, set: setHref, configurable: true }); } catch (e) {}
+    setTimeout(function () { s.closed = true; fluxNudge(); }, 2600);
+    return s;
+  }
+
+  // 1) Pas de popups / nouveaux onglets (sauf page Fluxora : pub ouverte en douce, cf. ci-dessus)
+  if (IS_FLUX) {
+    try { window.open = function (u) { if (u) fluxMaybeLoad(u); return fluxStub(); }; } catch (e) {}
+  } else {
+    try {
+      var noop = function () { return null; };
+      Object.defineProperty(window, 'open', { value: noop, writable: false, configurable: false });
+    } catch (e) { try { window.open = function () { return null; }; } catch (e2) {} }
+  }
   try { window.alert = function () {}; window.confirm = function () { return false; }; window.prompt = function () { return null; }; } catch (e) {}
 
   // 2) CSS anti-bannières (sélecteurs prudents pour ne pas casser les lecteurs)
@@ -38,6 +79,7 @@
       for (var i = 0; i < all.length; i++) {
         var el = all[i];
         if (el.tagName === 'VIDEO' || el.tagName === 'IFRAME' || el.id === '__tvcss') continue;
+        if (IS_FLUX && /zx-|zenix/i.test((el.id || '') + ' ' + (el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || ''))) continue;
         var st = getComputedStyle(el);
         if (st.position !== 'fixed' && st.position !== 'absolute') continue;
         var z = parseInt(st.zIndex, 10);
@@ -111,6 +153,7 @@
   }
   function act(cmd, val) {
     if (cmd === 'report') { reported = false; reportVideo(); checkDead(); return; }
+    if (cmd === 'fluxStop') { fluxStopped = true; return; }   // vidéo lancée : plus d'auto-clic du gate Fluxora
     if (cmd === 'theater') { tvTheater = !!val; return; }
     if (cmd === 'navOn') { navStart(); return; }
     if (cmd === 'navOff') { navStop(); return; }
@@ -152,6 +195,7 @@
     else if (name === 'onVideoHost') window.TvBridge.onVideoHost(String(a), Number(b) || 0);
     else if (name === 'onFullscreenExit') window.TvBridge.onFullscreenExit();
     else if (name === 'onEnded') window.TvBridge.onEnded();
+    else if (name === 'onAdOpen') window.TvBridge.onAdOpen(String(a));
   }
   function bridge(name, a, b) {
     try { if (window.TvBridge && window.TvBridge[name]) { callBridge(name, a, b); return; } } catch (e) {}
@@ -161,6 +205,10 @@
     window.addEventListener('message', function (ev) {
       var d = ev.data;
       if (d && d.__tvbridge && window.TvBridge) { try { callBridge(d.__tvbridge, d.a, d.b); } catch (e) {} }
+      // appui natif (geste de confiance) demandé par la frame Fluxora pour cliquer son bouton « Lire »
+      if (d && d.__tvfluxtap && window.TvBridge && window.TvBridge.tapCss) {
+        try { window.TvBridge.tapCss(d.__tvfluxtap.x, d.__tvfluxtap.y, d.__tvfluxtap.w); } catch (e) {}
+      }
     }, false);
   }
   setInterval(function () {
@@ -711,6 +759,46 @@
     navStop();
   }
 
+  // Fluxora : cliquer tout seul le bouton « Lire maintenant » (puis « ouvrir la pub ») du gate Zenix, par un
+  // vrai appui natif (le site refuse un clic JS). window.open étant intercepté, la pub part en fond, invisible.
+  var fluxLastTap = 0, fluxTaps = 0, fluxStopped = false;
+  function fluxGateButton() {
+    // uniquement dans un gate ENCORE VISIBLE (pas .is-hidden) : une fois débloqué, on n'y touche plus.
+    // Évite surtout de taper le sélecteur de source qui apparaît pendant la lecture.
+    var list = [].slice.call(document.querySelectorAll(
+      '.zx-gate:not(.is-hidden) .zx-gate__actions button, .zx-gate:not(.is-hidden) .zx-gate__actions a, ' +
+      '#zx-integration-start:not(.is-hidden) button, #zx-v2:not(.is-hidden) button'));
+    if (!list.length) {
+      list = [].slice.call(document.querySelectorAll('button, a, [role=button]')).filter(function (b) {
+        return /lire maintenant|ouvrez? la publicit|ouvrir la publicit|revenir au lecteur|regarder maintenant/i.test((b.textContent || '').trim());
+      });
+    }
+    for (var i = 0; i < list.length; i++) {
+      var b = list[i];
+      if (b.disabled || b.closest('.is-hidden')) continue;
+      if (/autre source|choisir|source|signaler|rapport|report|r[ée]essayer|\bS[1-4]\b|qualit/i.test(b.textContent || '')) continue;
+      var r = b.getBoundingClientRect();
+      if (r.width < 6 || r.height < 6) continue;
+      return b;
+    }
+    return null;
+  }
+  function fluxoraTick() {
+    if (!IS_FLUX || window.top === window) return;      // seulement dans la frame Fluxora
+    if (fluxStopped || fluxTaps >= 6) return;           // vidéo lancée, ou on a assez insisté
+    if (mainVideo()) { fluxStopped = true; return; }    // vidéo directement dans cette frame
+    var now = Date.now();
+    if (now - fluxLastTap < 2500) return;               // laisser le temps au gate de réagir
+    var b = fluxGateButton(); if (!b) return;
+    fluxTaps++;
+    var r = b.getBoundingClientRect();
+    var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    fluxLastTap = now;
+    try { if (window.TvBridge && window.TvBridge.tapCss) { window.TvBridge.tapCss(cx, cy, window.innerWidth); return; } } catch (e) {}
+    try { window.top.postMessage({ __tvfluxtap: { x: cx, y: cy, w: window.innerWidth } }, '*'); } catch (e) {}
+    try { b.click(); } catch (e) {}
+  }
+
   var ticks = 0;
   // film lancé : l'anti-pub ne repasse plus que toutes les 15 s (il parcourait toute la page chaque seconde)
   var lastClean = 0;
@@ -725,7 +813,7 @@
       if (/^not now$/i.test((b.textContent || '').trim()) && b.offsetWidth > 0) b.click();
     });
   }
-  function tick() { closeNotice(); if (calm()) return; addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); bestQuality(); if (++ticks <= 60 && ticks % 4 === 0) checkDead(); }
+  function tick() { closeNotice(); if (IS_FLUX) fluxoraTick(); if (calm()) return; addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); bestQuality(); if (++ticks <= 60 && ticks % 4 === 0) checkDead(); }
   document.addEventListener('DOMContentLoaded', tick);
   window.addEventListener('load', tick);
   var n = 0, iv = setInterval(function () { tick(); if (++n > 600) clearInterval(iv); }, 1000);
