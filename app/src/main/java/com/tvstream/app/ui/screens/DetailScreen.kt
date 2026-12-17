@@ -196,6 +196,9 @@ private fun DetailContent(entry: Entry, d: Detail) {
     val sitePlayers = epPlayers ?: if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
     // Vidora (4K, VO + sous-titres) : dans sa propre section, pas mélangé aux lecteurs du site
     val vidora = com.tvstream.app.data.Tmdb.vidoraPlayer(tm, d, episode)
+    // Fluxora (moteur Zenix, 1080p) : VF en priorité, VOSTFR en complément. Sa propre section, comme Vidora.
+    val fluxoraVf = com.tvstream.app.data.Tmdb.fluxoraPlayer(tm, d, episode, "vf")
+    val fluxoraVo = com.tvstream.app.data.Tmdb.fluxoraPlayer(tm, d, episode, "vo")
     val players = sitePlayers
     LaunchedEffect(focusPlayersTick, players.size) {
         if (focusPlayersTick > 0 && players.isNotEmpty()) runCatching { firstPlayerFocus.requestFocus() }
@@ -318,6 +321,25 @@ private fun DetailContent(entry: Entry, d: Detail) {
                         val key = "vidora"
                         Chip("▶  Lire en 4K · VOSTFR", { play(players.size, vidora) },
                             requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key })
+                    }
+                }
+
+                // ---- Fluxora (1080p) : VF en priorité, VOSTFR si dispo
+                if (fluxoraVf != null || fluxoraVo != null) {
+                    RowTitle("1080p · Fluxora")
+                    Text("Haute qualité. VF doublée, ou VOSTFR (version originale sous-titrée). Si le titre n'est pas encore dispo dans une langue, essaie l'autre ou un lecteur du site.",
+                        color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 4.dp))
+                    Row(Modifier.padding(rowPadding), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (fluxoraVf != null) {
+                            val key = "fluxora_vf"
+                            Chip("▶  Lire en 1080p · VF", { play(players.size + 1, fluxoraVf) },
+                                requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key })
+                        }
+                        if (fluxoraVo != null) {
+                            val key = "fluxora_vo"
+                            Chip("▶  Lire en 1080p · VOSTFR", { play(players.size + 2, fluxoraVo) },
+                                requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key })
+                        }
                     }
                 }
 

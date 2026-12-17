@@ -58,6 +58,10 @@ suspend fun nextEpisodeMeta(m: WatchMeta): WatchMeta? {
         val info = com.tvstream.app.data.Tmdb.forDetail(d)
         com.tvstream.app.data.Tmdb.vidoraPlayer(info, d, ep)?.let { return buildMeta(d, g, idx, ep, m.playerIndex, it, null) }
     }
+    if (com.tvstream.app.data.Tmdb.isFluxoraName(m.playerName)) {
+        val info = com.tvstream.app.data.Tmdb.forDetail(d)
+        com.tvstream.app.data.Tmdb.fluxoraPlayerByName(info, d, ep, m.playerName)?.let { return buildMeta(d, g, idx, ep, m.playerIndex, it, null) }
+    }
     // lecteurs de l'épisode : sur la fiche, ou sur la page de l'épisode
     val players = ep.players.ifEmpty { ep.pageUrl?.let { runCatching { Repository.detail(it).players }.getOrNull() } ?: emptyList() }
     val plIdx = players.indexOfFirst { it.name == m.playerName }.takeIf { it >= 0 }

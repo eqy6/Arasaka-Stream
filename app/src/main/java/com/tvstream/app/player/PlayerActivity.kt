@@ -126,6 +126,10 @@ class PlayerActivity : Activity() {
 
     private var mode = MODE_VIDEO
     private val isVidora by lazy { meta?.playerName == com.tvstream.app.data.Tmdb.VIDORA_NAME || Uri.parse(startUrl).host?.endsWith("vidora.ac") == true }
+    private val isFluxora by lazy { com.tvstream.app.data.Tmdb.isFluxoraName(meta?.playerName) || Uri.parse(startUrl).host?.endsWith(com.tvstream.app.data.Tmdb.FLUXORA_HOST) == true }
+    // lecteurs d'embed « propres » (Vidora, Fluxora) : balise vidéo toujours présente, sources sur plusieurs serveurs →
+    // réussite mesurée sur la vraie lecture, pas de blocage pub strict, message d'indisponibilité dédié
+    private val isEmbed get() = isVidora || isFluxora
     private val isTv = com.tvstream.app.BuildConfig.IS_TV
     private var startUrl = ""
     private val allowedHosts = HashSet<String>()
@@ -283,8 +287,8 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             android.util.Log.i("TVStream", "VIDEO_OK mode=$mode")
             videoDetected = true
-            // Vidora : sa page a toujours une balise vidéo, même sans source → réussite seulement quand la vidéo avance
-            if (!isVidora) recordOutcome(true)
+            // Vidora / Fluxora : la page a toujours une balise vidéo, même sans source → réussite seulement quand la vidéo avance
+            if (!isEmbed) recordOutcome(true)
             ui.post {
                 if (playing) { cursor.shown = false; js("theater", 1) }
                 overlay.visibility = View.GONE
@@ -303,7 +307,7 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             if (pos != prevPos) { prevPos = pos; lastMoveAt = SystemClock.elapsedRealtime() }
             lastPos = pos; lastDur = dur
-            if (isVidora && pos > 1) recordOutcome(true)
+            if (isEmbed && pos > 1) recordOutcome(true)
             ui.post {
                 maybeSave(false)
                 // certains lecteurs ne signalent pas la fin : à 2 s de la fin d'un épisode, on lance le compte à rebours
@@ -359,15 +363,18 @@ class PlayerActivity : Activity() {
         fun onDead() {
             if (mode == MODE_PAGE) return
             android.util.Log.i("TVStream", "PLAYER_DEAD mode=$mode")
-            if ((videoDetected && !isVidora) || deadLink) return
+            if ((videoDetected && !isEmbed) || deadLink) return
             deadLink = true
             // confirmation : toujours aucune vidéo 4 s plus tard → vraiment mort
             ui.postDelayed({
-                if (videoDetected && !(isVidora && lastDur <= 0)) { deadLink = false; return@postDelayed }
+                if (videoDetected && !(isEmbed && lastDur <= 0)) { deadLink = false; return@postDelayed }
                 recordOutcome(false)
-                toast(if (isVidora) "Vidora n'a pas (encore) ce titre : choisis un autre lecteur"
-                    else "Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur")
-                ui.postDelayed({ if (!videoDetected || isVidora) finish() }, 3500)
+                toast(when {
+                    isFluxora -> "Fluxora n'a pas (encore) ce titre dans cette langue : choisis un autre lecteur"
+                    isVidora -> "Vidora n'a pas (encore) ce titre : choisis un autre lecteur"
+                    else -> "Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur"
+                })
+                ui.postDelayed({ if (!videoDetected || isEmbed) finish() }, 3500)
             }, 4000)
         }
     }
@@ -432,9 +439,9 @@ class PlayerActivity : Activity() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val u = request.url.toString()
             if (AdBlocker.isBlocked(u, request.isForMainFrame)) return AdBlocker.emptyResponse()
-            // Vidora : vidéo et sous-titres viennent de nombreux serveurs (vidéo déguisée en .png) → pas de blocage strict,
+            // Vidora / Fluxora : vidéo et sous-titres viennent de nombreux serveurs (vidéo déguisée en .png) → pas de blocage strict,
             // seulement la liste de pubs ci-dessus et les pop-ups / redirections
-            if (isVidora) return null
+            if (isEmbed) return null
             if (mode != MODE_VIDEO && !request.isForMainFrame) {
                 // mode web / pilotage : iframes de lecteurs autorisées (et mémorisées), le reste tiers = pub
                 val host = request.url.host

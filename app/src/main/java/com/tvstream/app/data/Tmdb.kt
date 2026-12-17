@@ -260,4 +260,35 @@ object Tmdb {
         val url = if (info.tv) ep?.let { vidoraUrl(info, seasonOf(d.title), episodeNumber(it)) } else vidoraUrl(info, 1, null)
         return url?.let { Player(VIDORA_NAME, it, host = "vidora.ac") }
     }
+
+    // ------------------------------------------------------------ lecteur Fluxora (moteur Zenix, 1080p VF / VOSTFR)
+    // Comme Vidora, Fluxora s'appuie sur le numéro TMDB : on propose dès qu'une correspondance TMDB existe.
+    // Deux pistes audio : « vf » (doublage français, atout principal) et « vo » (version originale sous-titrée).
+    const val FLUXORA_HOST = "fluxora.sbs"
+    const val FLUXORA_VF_NAME = "Fluxora · 1080p VF"
+    const val FLUXORA_VO_NAME = "Fluxora · 1080p VOSTFR"
+
+    /** Est-ce un lecteur Fluxora (d'après son nom) ? */
+    fun isFluxoraName(name: String?): Boolean = name == FLUXORA_VF_NAME || name == FLUXORA_VO_NAME
+
+    /** Adresse d'embed Zenix : film ou série, en « vf » ou « vo ». */
+    fun fluxoraUrl(info: Info, season: Int, episode: Int?, lang: String): String? {
+        if (info.tv && episode == null) return null
+        val base = "https://$FLUXORA_HOST/embed/zenix?tmdb=${info.id}"
+        return if (info.tv) "$base&type=tv&season=$season&episode=$episode&lang=$lang"
+        else "$base&type=movie&lang=$lang"
+    }
+
+    /** Lecteur Fluxora (lang = "vf" ou "vo") pour cette fiche / cet épisode, ou null. */
+    fun fluxoraPlayer(info: Info?, d: Detail, ep: Episode?, lang: String): Player? {
+        if (info == null) return null
+        val url = if (info.tv) ep?.let { fluxoraUrl(info, seasonOf(d.title), episodeNumber(it), lang) }
+        else fluxoraUrl(info, 1, null, lang)
+        val name = if (lang == "vo") FLUXORA_VO_NAME else FLUXORA_VF_NAME
+        return url?.let { Player(name, it, host = FLUXORA_HOST) }
+    }
+
+    /** Reconstruit le lecteur Fluxora d'après le nom mémorisé (pour enchaîner l'épisode suivant dans la même langue). */
+    fun fluxoraPlayerByName(info: Info?, d: Detail, ep: Episode?, name: String?): Player? =
+        fluxoraPlayer(info, d, ep, if (name == FLUXORA_VO_NAME) "vo" else "vf")
 }
