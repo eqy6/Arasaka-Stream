@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,12 +40,19 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.tvstream.app.data.MediaItem
 import com.tvstream.app.ui.theme.TvColors
@@ -62,6 +70,7 @@ fun TvFocusable(
     focusRequester: FocusRequester? = null,
     requestInitialFocus: Boolean = false,
     onFocused: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.(focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -79,8 +88,51 @@ fun TvFocusable(
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .then(if (onLongClick != null) Modifier.onLongOk(onLongClick) else Modifier)
+            .then(
+                if (onLongClick != null) Modifier.combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = onLongClick, onClick = onClick)
+                else Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            )
     ) { content(focused) }
+}
+
+private fun isOk(e: KeyEvent) = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+
+/** Télécommande : OK maintenu. Le relâchement qui suit n'est pas pris pour un appui simple. */
+@Composable
+private fun Modifier.onLongOk(action: () -> Unit): Modifier {
+    var held by remember { mutableStateOf(false) }
+    return onPreviewKeyEvent { e ->
+        if (!isOk(e)) return@onPreviewKeyEvent false
+        when {
+            e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 -> { held = false; false }
+            e.type == KeyEventType.KeyDown -> { if (!held) { held = true; action() }; true }
+            else -> held.also { held = false }
+        }
+    }
+}
+
+/** Question oui / non. Sur TV, OK encore maintenu à l'ouverture est ignoré : il faut un nouvel appui. */
+@Composable
+fun ConfirmDialog(title: String, message: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        var ready by remember { mutableStateOf(false) }
+        Column(
+            Modifier.clip(RoundedCornerShape(22.dp)).background(TvColors.Surface).padding(26.dp)
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) ready = true
+                    isOk(e) && !ready
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = TvColors.Text, textAlign = TextAlign.Center)
+            Text(message, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Chip(confirm, onConfirm, requestInitialFocus = true)
+                Chip("Annuler", onDismiss)
+            }
+        }
+    }
 }
 
 @Composable
@@ -228,19 +280,29 @@ fun TextTile(
     }
 }
 
-/** Carte « Reprendre » : affiche + barre de progression. */
+/** Carte « Reprendre » : affiche + barre de progression. Retirer : ✕ au doigt, OK maintenu à la télécommande. */
 @Composable
 fun ResumeCard(
     item: MediaItem,
     progress: Float,
     onClick: () -> Unit,
+    onRemove: () -> Unit,
+    focusRequester: FocusRequester? = null,
     requestInitialFocus: Boolean = false,
     onFocused: () -> Unit = {},
 ) {
     val cw = com.tvstream.app.ui.LocalDims.current.cardW
     Column(Modifier.width(cw)) {
-        TvFocusable(onClick, Modifier.width(cw).height(cw * 1.5f), requestInitialFocus = requestInitialFocus, onFocused = onFocused) {
+        TvFocusable(onClick, Modifier.width(cw).height(cw * 1.5f), focusRequester = focusRequester,
+            requestInitialFocus = requestInitialFocus, onFocused = onFocused, onLongClick = onRemove) {
             AsyncImage(rememberPoster(item), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
+            // zone de 44 dp, facile à toucher, autour d'une petite croix
+            if (!com.tvstream.app.ui.LocalIsTv.current) Box(Modifier.align(Alignment.TopEnd).size(44.dp).clickable(onClickLabel = "Retirer de Reprendre", onClick = onRemove),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(26.dp).clip(RoundedCornerShape(13.dp)).background(Color(0xB3000000)), contentAlignment = Alignment.Center) {
+                    Text("✕", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
+            }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("▶", style = MaterialTheme.typography.headlineLarge, color = Color.White,
                     modifier = Modifier.clip(RoundedCornerShape(30.dp)).background(Color(0x99000000)).padding(horizontal = 18.dp, vertical = 6.dp))

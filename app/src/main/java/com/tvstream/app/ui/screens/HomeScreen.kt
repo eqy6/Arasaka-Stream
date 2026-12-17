@@ -316,15 +316,37 @@ internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: Stri
 /** « Reprendre » : séries / films commencés par le profil courant. */
 @Composable
 internal fun ResumeRow(entry: Entry) {
+    val isTv = com.tvstream.app.ui.LocalIsTv.current
     val ctx = LocalContext.current
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     @Suppress("UNUSED_VARIABLE") val v = Profiles.version
     val items = Profiles.progressList().take(20)
     if (items.isEmpty()) return
+    var asked by remember { mutableStateOf<com.tvstream.app.data.Progress?>(null) }     // titre à retirer, à confirmer
+    var nextKey by remember { mutableStateOf<String?>(null) }                            // carte voisine, sélectionnée ensuite
+    val nextFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(nextKey) {
+        if (nextKey != null) { kotlinx.coroutines.delay(150); runCatching { nextFocus.requestFocus() }; nextKey = null }
+    }
+    asked?.let { p ->
+        com.tvstream.app.ui.components.ConfirmDialog(
+            "Retirer « ${p.meta.title} » ?", "Le titre disparaît de « Reprendre » et sa position est oubliée.", "Retirer",
+            onConfirm = {
+                val i = items.indexOfFirst { it.meta.pageUrl == p.meta.pageUrl }
+                asked = null
+                if (isTv) nextKey = (items.getOrNull(i + 1) ?: items.getOrNull(i - 1))?.let { "r|${it.meta.pageUrl}" }
+                Profiles.removeProgress(p.meta.pageUrl)
+            },
+            onDismiss = { asked = null })
+    }
     Column(Modifier.padding(top = 4.dp)) {
-        Text("Reprendre · ${Profiles.current?.name.orEmpty()}", style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold, color = TvColors.Text, modifier = Modifier.padding(horizontal = com.tvstream.app.ui.LocalDims.current.pad))
+        Row(Modifier.padding(horizontal = com.tvstream.app.ui.LocalDims.current.pad), verticalAlignment = Alignment.CenterVertically) {
+            Text("Reprendre · ${Profiles.current?.name.orEmpty()}", style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold, color = TvColors.Text)
+            if (isTv) Text("Maintiens OK pour retirer un titre", style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim,
+                modifier = Modifier.padding(start = 16.dp))
+        }
         LazyRow(
             state = rememberLazyListState(),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -345,6 +367,8 @@ internal fun ResumeRow(entry: Entry) {
                             if (!resumeProgress(ctx, p)) nav.push(Screen.Detail(p.meta.pageUrl, p.meta.title, p.meta.poster))
                         }
                     },
+                    onRemove = { asked = p },
+                    focusRequester = if (key == nextKey) nextFocus else null,
                     requestInitialFocus = entry.focusKey == key,
                     onFocused = { entry.focusKey = key },
                 )
