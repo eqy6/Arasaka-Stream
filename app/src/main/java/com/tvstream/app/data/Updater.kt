@@ -78,6 +78,15 @@ object Updater {
         out
     }
 
+    /**
+     * L'APK téléchargé est-il vraiment plus récent ? Un APK renommé « v2 » mais compilé en 1.5.4 s'installerait
+     * sans rien changer, et la mise à jour serait redemandée à chaque lancement.
+     */
+    fun isRealUpdate(ctx: Context, apk: File): Boolean {
+        val v = ctx.packageManager.getPackageArchiveInfo(apk.path, 0)?.versionName ?: return true
+        return isNewer(v)
+    }
+
     /** L'app a-t-elle le droit d'ouvrir l'installeur ? (« Installer des applis inconnues », à autoriser une fois) */
     fun canInstall(ctx: Context): Boolean =
         Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()

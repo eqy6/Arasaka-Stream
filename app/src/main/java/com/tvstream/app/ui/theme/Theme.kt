@@ -13,17 +13,20 @@ object TvColors {
     val Bg = Color(0xFF0E1014)
     val Surface = Color(0xFF1A1D24)
     val SurfaceHi = Color(0xFF262A33)
-    val Accent = Color(0xFFE50914)
+    /** Teinte claire de la dernière affiche mise en avant. */
+    val Accent get() = Ambient.tint.accent
     val Text = Color(0xFFF2F3F5)
     val TextDim = Color(0xFF9AA0AA)
+    val Ivory = Color(0xFFF6EFE6)
+    val Ink = Color(0xFF191412)
     val Focus = Color(0xFFFFFFFF)
     val Vf = Color(0xFF2563EB)
     val Vostfr = Color(0xFFF59E0B)
 }
 
 private val scheme = darkColorScheme(
-    primary = TvColors.Accent,
-    onPrimary = Color.White,
+    primary = TvColors.Ivory,
+    onPrimary = TvColors.Ink,
     background = TvColors.Bg,
     onBackground = TvColors.Text,
     surface = TvColors.Surface,

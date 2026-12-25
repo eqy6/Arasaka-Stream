@@ -31,6 +31,11 @@ object Prefs {
             if (cur == null || SEARCH_PRESETS.any { it.second == cur }) sp.edit().putString("search_tpl", FORM_SEARCH).apply()
             sp.edit().putInt("schema", 2).apply()
         }
+        // v3 : nouveau site d'animés (les vidéos de french-anime étaient presque toutes supprimées)
+        if (sp.getInt("schema", 1) < 3) {
+            if (sp.getString("anime_base_url", null)?.contains("french-anime.") == true) sp.edit().remove("anime_base_url").apply()
+            sp.edit().putInt("schema", 3).apply()
+        }
     }
 
     var baseUrl: String
@@ -57,7 +62,7 @@ object Prefs {
 
     /** Site des animés (onglet Animés + recherche). */
     var animeBaseUrl: String
-        get() = sp.getString("anime_base_url", "https://french-anime.com/") ?: "https://french-anime.com/"
+        get() = sp.getString("anime_base_url", AnimeSama.DEFAULT_BASE)?.ifEmpty { null } ?: AnimeSama.DEFAULT_BASE
         set(v) = sp.edit().putString("anime_base_url", normalizeBase(v)).apply()
 
     var adblock: Boolean

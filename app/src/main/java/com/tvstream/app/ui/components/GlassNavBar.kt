@@ -71,10 +71,8 @@ fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modi
             .height(70.dp)
             .shadow(30.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(shape)
-            // verre dépoli : base sombre translucide + reflet vertical
-            .background(Color(0xC2131720))
-            .background(Brush.verticalGradient(listOf(Color(0x2EFFFFFF), Color(0x08FFFFFF), Color(0x14FFFFFF))))
-            .border(1.dp, Brush.verticalGradient(listOf(Color(0x80FFFFFF), Color(0x14FFFFFF), Color(0x33FFFFFF))), shape)
+            // ivoire plein, lisible sur toutes les affiches
+            .background(TvColors.Ivory)
     ) {
         val tabW = maxWidth / tabs.size
         // largeur jamais sous 80 % d'un onglet, jamais hors de la barre (rebond des ressorts)
@@ -95,9 +93,7 @@ fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modi
                 .padding(horizontal = 3.dp, vertical = 7.dp)
                 .graphicsLayer { scaleY = squash }
                 .clip(RoundedCornerShape(28.dp))
-                .background(Brush.verticalGradient(listOf(TvColors.Accent.copy(alpha = 0.85f), TvColors.Accent.copy(alpha = 0.55f))))
-                .background(Brush.verticalGradient(0f to Color(0x66FFFFFF), 0.45f to Color.Transparent))   // reflet du verre
-                .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(28.dp))
+                .background(TvColors.Ink)
         )
 
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -114,13 +110,13 @@ fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modi
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(t.icon, fontSize = 20.sp, color = if (sel) Color.White else TvColors.TextDim)
+                    LineIcon(t.icon, if (sel) TvColors.Ivory else TvColors.Ink, 22.dp)
                     // taille du texte adaptée à la largeur de l'onglet (« Recherche », « Réglages » ne débordent plus)
                     androidx.compose.foundation.text.BasicText(
                         t.label, maxLines = 1, softWrap = false,
                         style = androidx.compose.ui.text.TextStyle(
                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel) Color.White else TvColors.TextDim,
+                            color = if (sel) TvColors.Ivory else TvColors.Ink,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         ),
                         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp, stepSize = 0.25.sp),

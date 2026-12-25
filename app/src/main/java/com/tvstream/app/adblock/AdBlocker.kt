@@ -65,6 +65,8 @@ object AdBlocker {
         // bibliothèques de lecteurs vidéo
         "jwpcdn.com", "jwplatform.com", "jwplayer.com", "zencdn.net", "videojs.com", "plyr.io",
         "fluidplayer.com", "clappr.io", "flowplayer.com", "flowplayer.org", "hlsjs.video-dev.org",
+        // fichiers des lecteurs Vidmoly (jQuery, styles) et Dood / Playmogo, rangés sur un autre domaine que le lecteur
+        "staticmoly.me", "doodcdn.io", "doodcdn.co",
         // Swish y range les morceaux du film (adresses « ad-site… » qui ressemblent à de la pub)
         "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com",
     )

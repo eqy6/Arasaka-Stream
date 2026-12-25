@@ -138,6 +138,11 @@ class PlayerActivity : Activity() {
     @Volatile private var mainHost: String? = null
     /** Hôtes des lecteurs chargés dans cette session (ex. vidara.to → vabiou.com), copie thread-safe. */
     @Volatile private var trustedHosts: List<String> = emptyList()
+
+    /** Appelé depuis plusieurs fils (réseau de la WebView, pont JS, interface). */
+    @Synchronized private fun trustHost(host: String?) {
+        if (!host.isNullOrEmpty() && host !in trustedHosts) trustedHosts = trustedHosts + host
+    }
     @Volatile private var videoDetected = false
     private val ui = Handler(Looper.getMainLooper())
     private val playing get() = mode == MODE_VIDEO || mode == MODE_THEATER
@@ -186,6 +191,8 @@ class PlayerActivity : Activity() {
         val referer = intent.getStringExtra(EXTRA_REFERER)
         meta = intent.getStringExtra(EXTRA_META)?.let { runCatching { Profiles.metaFromJson(JSONObject(it)) }.getOrNull() }
         seekTo = intent.getDoubleExtra(EXTRA_SEEK, 0.0)
+        // présence Discord (si activée) : titre et épisode seulement
+        presenceId = meta?.takeIf { mode != MODE_WEB }?.let { com.tvstream.app.discord.DiscordPresence.watching(it) } ?: 0L
 
         listOf(startUrl, referer, Prefs.baseUrl).forEach { u -> Uri.parse(u ?: "").host?.let { allowedHosts += it } }
 
@@ -257,9 +264,9 @@ class PlayerActivity : Activity() {
         loadStartedAt = SystemClock.elapsedRealtime()
         if (mode == MODE_FRAME && referer != null) {
             // le lecteur est dans une iframe, avec la fiche comme page parente (Referer + contexte identiques au site)
-            Uri.parse(startUrl).host?.let { h -> trustedHosts = trustedHosts + h; allowedHosts += h }
+            Uri.parse(startUrl).host?.let { h -> trustHost(h); allowedHosts += h }
             // Vidora : son serveur (hls.lol) fournit les sources et la vidéo, sinon « No streams found »
-            if (Uri.parse(startUrl).host?.endsWith("vidora.ac") == true) trustedHosts = trustedHosts + VIDORA_HOSTS
+            if (Uri.parse(startUrl).host?.endsWith("vidora.ac") == true) VIDORA_HOSTS.forEach { trustHost(it) }
             mode = MODE_THEATER
             overlay.visibility = View.VISIBLE
             val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -281,6 +288,13 @@ class PlayerActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface
         fun onPlayerUrl(url: String) { ui.post { onPlayerResolved(url) } }
+
+        /**
+         * Adresse réelle du lecteur, donnée par sa page avant qu'elle charge ses scripts. Une redirection HTTP
+         * (vvide0.com → playmogo.com) n'est pas signalée par shouldInterceptRequest : sans ça, tout y était bloqué.
+         */
+        @JavascriptInterface
+        fun onFrameHost(host: String) { trustHost(host) }
 
         @JavascriptInterface
         fun onVideo(present: Boolean) {
@@ -419,7 +433,7 @@ class PlayerActivity : Activity() {
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             android.util.Log.i("TVStream", "page mode=$mode url=$url")
             mainHost = Uri.parse(url).host
-            if (mode == MODE_VIDEO) mainHost?.let { h -> if (h !in trustedHosts) trustedHosts = trustedHosts + h }
+            trustHost(mainHost)     // adresse finale, redirections comprises
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(injectJs, null)
         }
 
@@ -446,6 +460,9 @@ class PlayerActivity : Activity() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val u = request.url.toString()
             if (AdBlocker.isBlocked(u, request.isForMainFrame)) return AdBlocker.emptyResponse()
+            // la page ouverte elle-même (site d'animés, nouveau domaine…) : ses images, styles et scripts ne sont pas des pubs.
+            // Comparés au seul site de films (Prefs.baseHost), ils étaient tous bloqués → page sans images ni mise en forme.
+            if (request.isForMainFrame) trustHost(request.url.host)
             // Vidora / Fluxora : vidéo et sous-titres viennent de nombreux serveurs (vidéo déguisée en .png) → pas de blocage strict,
             // seulement la liste de pubs ci-dessus et les pop-ups / redirections
             if (isEmbed) return null
@@ -453,7 +470,7 @@ class PlayerActivity : Activity() {
                 // mode web / pilotage : iframes de lecteurs autorisées (et mémorisées), le reste tiers = pub
                 val host = request.url.host
                 if (request.requestHeaders["Accept"].orEmpty().contains("text/html")) {
-                    if (host != null && host !in trustedHosts) trustedHosts = trustedHosts + host
+                    trustHost(host)
                 } else if (AdBlocker.isStrictBlocked(u, Prefs.baseHost, trustedHosts)) {
                     android.util.Log.i("TVStream", "strict(web): $u"); return AdBlocker.emptyResponse()
                 }
@@ -528,6 +545,29 @@ class PlayerActivity : Activity() {
               if(!player) return;
               var r=f.getBoundingClientRect(), a=r.width*r.height + (/player/.test(hint)?1e7:0); if(a>ba){ ba=a; best=f.src; } });
             return best; }
+          // Anime-Sama : deux listes déroulantes (épisode, lecteur) ; la page va chercher la vidéo elle-même
+          if(pl && pl.tag==='select'){
+            var ei=parseInt(pl.text,10)||0, li=pl.ord, t=0, set=0, bef=null, skipS=false, lastS=null, stab=0;
+            var is=setInterval(function(){
+              var E=document.getElementById('selectEpisodes'), L=document.getElementById('selectLecteurs'), s=frameSrc(); t++;
+              if(t>95){ clearInterval(is); TvBridge.onPlayerUrl(''); return; }
+              if(!E||!L||E.options.length<=ei||L.options.length<=li) return;
+              if(s===lastS) stab++; else { stab=0; lastS=s; }
+              var there=E.selectedIndex===ei && L.selectedIndex===li;
+              if(!set){
+                // attendre la vidéo que la page charge toute seule (dernier épisode vu), sinon elle repasserait après notre choix
+                if(!((s && stab>=2) || t>20)) return;
+                set=1; bef=s; skipS=there && !!s; if(skipS) return;
+              } else if(there){
+                if(s && stab>=3 && (skipS || s!==bef)){ clearInterval(is); TvBridge.onPlayerUrl(s); }
+                return;
+              } else if(set>4) return;
+              else { set++; skipS=false; bef=s; }
+              E.selectedIndex=ei; L.selectedIndex=li; stab=0;
+              L.dispatchEvent(new Event('change',{bubbles:true}));
+            }, 300);
+            return;
+          }
           // 1) laisser la page charger son lecteur par défaut AVANT de choisir le nôtre : sinon, sur une connexion
           //    lente, il arrive après notre clic et on le prend pour celui choisi (→ toujours le Lecteur 1)
           setTimeout(function(){
@@ -1012,7 +1052,10 @@ class PlayerActivity : Activity() {
 
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
+    private var presenceId = 0L
+
     override fun onDestroy() {
+        com.tvstream.app.discord.DiscordPresence.stopped(presenceId)
         runCatching { wifiLock?.release() }
         scope.cancel()
         if (current?.get() === this) current = null

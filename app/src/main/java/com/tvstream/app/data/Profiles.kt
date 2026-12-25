@@ -84,12 +84,12 @@ object Profiles {
                 }
                 if (diff) sp.put("prog_$id", out.toString())
             }
-            sp.get("list_$id")?.let { raw ->
+            for (key in listOf("list_$id", "films_$id")) sp.get(key)?.let { raw ->
                 val fixed = fix(raw); if (fixed == raw) return@let
                 val arr = runCatching { JSONArray(fixed) }.getOrNull() ?: return@let
                 val seen = HashSet<String>(); val out = JSONArray()
                 for (i in 0 until arr.length()) arr.getJSONObject(i).let { if (seen.add(it.optString("url"))) out.put(it) }
-                sp.put("list_$id", out.toString())
+                sp.put(key, out.toString())
             }
             val set = sp.getSet("seen_$id")
             val ns = set.map { fix(it) }.toSet()
@@ -135,7 +135,7 @@ object Profiles {
 
     fun delete(id: String) {
         writeList(list().filterNot { it.id == id })
-        sp.put("prog_$id", null); sp.put("seen_$id", null); sp.put("list_$id", null)
+        sp.put("prog_$id", null); sp.put("seen_$id", null); sp.put("list_$id", null); sp.put("films_$id", null)
         if (current?.id == id) select(null)
     }
 
@@ -195,7 +195,7 @@ object Profiles {
     fun saveProgress(meta: WatchMeta, pos: Double, dur: Double) {
         if (current == null || dur <= 0 || pos < 5) return
         val done = isCompleted(pos, dur)
-        if (done) markSeen(meta.pageUrl, meta.lang, meta.episode)
+        if (done) markSeen(meta.pageUrl, meta.lang, meta.episode, meta.title.takeIf { !meta.series }, meta.poster)
         val o = readProgress()
         if (done && !meta.series) o.remove(meta.pageUrl)
         else o.put(meta.pageUrl, JSONObject().put("meta", metaToJson(meta)).put("pos", pos).put("dur", dur)
@@ -223,8 +223,10 @@ object Profiles {
 
     fun listName(): String = current?.name?.let { "La liste de $it" } ?: "Ma liste"
 
-    fun watchList(): List<ListItem> {
-        val arr = runCatching { JSONArray((sp.get(listKey()) ?: "[]")) }.getOrDefault(JSONArray())
+    fun watchList(): List<ListItem> = readItems(listKey())
+
+    private fun readItems(key: String): List<ListItem> {
+        val arr = runCatching { JSONArray((sp.get(key) ?: "[]")) }.getOrDefault(JSONArray())
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             ListItem(o.getString("url"), o.optString("title"), o.str("poster"), o.optLong("at"))
@@ -237,16 +239,40 @@ object Profiles {
         val cur = watchList()
         val next = if (cur.any { it.url == url }) cur.filterNot { it.url == url }
         else cur + ListItem(url, title, poster, System.currentTimeMillis())
-        val arr = JSONArray()
-        next.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title).put("poster", it.poster).put("at", it.addedAt)) }
-        sp.put(listKey(), arr.toString())
+        writeItems(listKey(), next)
         bump()
+    }
+
+    private fun writeItems(key: String, items: List<ListItem>) {
+        val arr = JSONArray()
+        items.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title).put("poster", it.poster).put("at", it.addedAt)) }
+        sp.put(key, arr.toString())
     }
 
     // ------------------------------------------------------------ déjà vu
     private fun seenId(pageUrl: String, lang: String?, episode: String?) = "$pageUrl|${lang.orEmpty()}|${episode.orEmpty()}"
 
-    fun markSeen(pageUrl: String, lang: String?, episode: String?) {
+    private fun filmsKey() = "films_${current?.id ?: "none"}"
+
+    /** Films marqués comme vus, le plus récent d'abord. Ceux d'avant la 2.2.0 n'ont que leur adresse : titre retrouvé dedans. */
+    fun seenFilms(): List<ListItem> {
+        val known = (readItems(filmsKey()) + watchList()).distinctBy { it.url }.associateBy { it.url }
+        val saved = readItems(filmsKey()).associate { it.url to it.addedAt }
+        return sp.getSet(seenKey()).filter { it.endsWith("||") }.map { it.removeSuffix("||") }.distinct()
+            .map { url -> (known[url] ?: ListItem(url, titleFromUrl(url), null, 0)).copy(addedAt = saved[url] ?: 0) }
+            .sortedWith(compareByDescending<ListItem> { it.addedAt }.thenBy { it.title })
+    }
+
+    /** « …/18532-le-silence-des-agneaux.html » → « Le silence des agneaux ». */
+    internal fun titleFromUrl(url: String): String = url.trimEnd('/').substringAfterLast('/').substringBefore('?').removeSuffix(".html")
+        .replace(Regex("""^\d+-"""), "").replace('-', ' ').trim().replaceFirstChar { it.uppercase() }.ifEmpty { url }
+
+    /** `title` : seulement pour un film, il apparaît alors dans « Films vus ». */
+    fun markSeen(pageUrl: String, lang: String?, episode: String?, title: String? = null, poster: String? = null) {
+        if (title != null && episode == null) {
+            val films = readItems(filmsKey())
+            if (films.none { it.url == pageUrl }) writeItems(filmsKey(), films + ListItem(pageUrl, title, poster, System.currentTimeMillis()))
+        }
         val set = sp.getSet(seenKey()).toMutableSet()
         set += seenId(pageUrl, lang, episode)
         if (episode == null) set += seenId(pageUrl, null, null)
@@ -262,7 +288,9 @@ object Profiles {
 
     fun unmarkFilm(pageUrl: String) {
         val set = sp.getSet(seenKey()).filterNot { it.startsWith("$pageUrl|") }.toSet()
-        sp.putSet(seenKey(), set); bump()
+        sp.putSet(seenKey(), set)
+        writeItems(filmsKey(), readItems(filmsKey()).filterNot { it.url == pageUrl })
+        bump()
     }
 
     fun isFilmSeen(pageUrl: String) = sp.getSet(seenKey()).any { it.startsWith("$pageUrl|") && it.endsWith("||") }

@@ -1,7 +1,6 @@
 package com.tvstream.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -37,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import com.tvstream.app.ui.LocalIsTv
 import com.tvstream.app.ui.theme.TvColors
 
@@ -69,11 +69,12 @@ fun EditField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Uri,
     textStyle: TextStyle? = null,
+    initialFocus: Boolean = false,      // TV : sélectionné à l'ouverture de l'écran
 ) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = TvColors.Focus, unfocusedBorderColor = TvColors.SurfaceHi, cursorColor = TvColors.Accent,
+        focusedBorderColor = TvColors.Focus, unfocusedBorderColor = Color.White.copy(alpha = 0.25f), cursorColor = TvColors.Accent,
         focusedLabelColor = TvColors.Text, unfocusedLabelColor = TvColors.TextDim,
     )
     if (!LocalIsTv.current) {
@@ -81,7 +82,7 @@ fun EditField(
             value = value, onValueChange = onValueChange, singleLine = true, label = { Text(label) },
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { keyboard?.hide(); focus.clearFocus() }),
-            colors = colors, textStyle = textStyle ?: MaterialTheme.typography.bodyLarge, modifier = modifier,
+            shape = RoundedCornerShape(16.dp), colors = colors, textStyle = textStyle ?: MaterialTheme.typography.bodyLarge, modifier = modifier,
         )
         return
     }
@@ -99,13 +100,15 @@ fun EditField(
         editing = false
     }
 
+    if (initialFocus) LaunchedEffect(Unit) { runCatching { boxFr.requestFocus() } }
+
     if (editing) {
         LaunchedEffect(Unit) { runCatching { fieldFr.requestFocus() }; keyboard?.show() }
         OutlinedTextField(
             value = value, onValueChange = onValueChange, singleLine = true, label = { Text(label) },
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { stopEditing() }),
-            colors = colors, textStyle = textStyle ?: MaterialTheme.typography.bodyLarge,
+            shape = RoundedCornerShape(16.dp), colors = colors, textStyle = textStyle ?: MaterialTheme.typography.bodyLarge,
             modifier = modifier
                 .focusRequester(fieldFr)
                 .onFocusChanged {
@@ -125,12 +128,11 @@ fun EditField(
     } else {
         // revient sur le « bouton » après la saisie (OK du clavier, Retour)
         LaunchedEffect(Unit) { wasFocused = false; if (returnFocus) { returnFocus = false; runCatching { boxFr.requestFocus() } } }
-        TvFocusable({ editing = true }, modifier, shape = RoundedCornerShape(8.dp), focusedScale = 1.02f, focusRequester = boxFr) { focused ->
+        TvFocusable({ editing = true }, modifier, shape = RoundedCornerShape(16.dp), focusedScale = 1.015f, focusRequester = boxFr) { focused ->
             Column(
                 Modifier.fillMaxWidth()
-                    .background(if (focused) TvColors.SurfaceHi else TvColors.Surface)
-                    .border(1.dp, if (focused) TvColors.Focus else TvColors.SurfaceHi, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .background(rowColor(focused))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
                 Text(label + if (focused) "  ·  OK pour modifier" else "", color = if (focused) TvColors.Text else TvColors.TextDim,
                     style = MaterialTheme.typography.labelLarge)

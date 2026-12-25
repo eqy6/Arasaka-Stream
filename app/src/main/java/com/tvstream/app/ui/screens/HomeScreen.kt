@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.widthIn
+import com.tvstream.app.ui.theme.ambientBackground
 import com.tvstream.app.data.HomeData
 import com.tvstream.app.data.MediaItem
 import com.tvstream.app.data.Profiles
@@ -94,78 +103,29 @@ fun HomeScreen(entry: Entry) {
     }
 }
 
-private data class RailItem(val key: String, val label: String, val icon: String?, val avatar: Int? = null, val action: () -> Unit)
+/** Titres du bandeau : le premier carrousel du site. */
+internal fun heroItems(home: HomeData): List<MediaItem> =
+    home.sections.firstOrNull { s -> s.items.count { it.poster != null } >= 3 }?.items?.filter { it.poster != null }?.take(8) ?: emptyList()
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun HomeContent(entry: Entry, home: HomeData) {
     if (!com.tvstream.app.ui.LocalIsTv.current) { PhoneHomeContent(entry, home); return }
     val nav = LocalNav.current
     val ctx = LocalContext.current
     val listState = rememberLazyListState()
-    @Suppress("UNUSED_VARIABLE") val v = Profiles.version
-    val profile = Profiles.current
+    val scope = rememberCoroutineScope()
+    val barFocus = com.tvstream.app.ui.LocalBarFocus.current
 
-    val heroScope = rememberCoroutineScope()
-
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = listState, contentPadding = PaddingValues(bottom = 48.dp)
-        ) {
-            item(key = "hero") {
-                Hero(entry, home) {
-                    // après le défilement automatique du focus (qui s'arrête au bouton), remonter tout en haut
-                    heroScope.launch {
-                        kotlinx.coroutines.delay(180)
-                        listState.animateScrollToItem(0)
-                    }
-                }
-            }
-            item(key = "resume") { ResumeRow(entry) }
-            itemsIndexed(home.sections, key = { i, s -> "sec$i|${s.title}" }) { si, section ->
-                SectionRow(entry, si, section)
-            }
-            // raccourcis qui étaient dans l'ancien menu latéral
-            item(key = "more") {
-                val ctx2 = LocalContext.current
-                Column(Modifier.padding(top = 18.dp)) {
-                    Text("Raccourcis", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TvColors.Text,
-                        modifier = Modifier.padding(horizontal = 40.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 40.dp, vertical = 20.dp)) {
-                        itemsIndexed(home.extraLinks.take(6), key = { _, l -> "x|" + l.url }) { _, l ->
-                            Chip(l.title, { nav.push(Screen.Browse(l.title, l.url)) }, onFocused = { entry.focusKey = "x|" + l.url; Repository.prefetchPage(l.url) },
-                                requestInitialFocus = entry.focusKey == "x|" + l.url)
-                        }
-                        item(key = "web") {
-                            Chip("🌐  Site en mode web", { PlayerActivity.start(ctx2, Prefs.baseUrl, null, PlayerActivity.MODE_WEB) },
-                                onFocused = { entry.focusKey = "x|web" }, requestInitialFocus = entry.focusKey == "x|web")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Bandeau « À la une » : défile tout seul parmi les titres du carrousel (fondu toutes les 9 s). Affiche entière à droite + fond flouté, infos de la fiche.
- */
-@Composable
-private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
-    val nav = LocalNav.current
-    @Suppress("UNUSED_VARIABLE") val v = Profiles.version
-    val items = remember(home) {
-        home.sections.firstOrNull { s -> s.items.count { it.poster != null } >= 3 }?.items?.filter { it.poster != null }?.take(8)
-            ?: emptyList()
-    }
-    if (items.isEmpty()) return
-    var idx by remember { mutableIntStateOf(0) }
-    var focused by remember { mutableStateOf(false) }
-    // défile en continu (les boutons agissent toujours sur le titre affiché)
-    LaunchedEffect(items) {
-        while (true) {
+    val items = remember(home) { heroItems(home) }
+    var idx by remember(items) { mutableIntStateOf(0) }
+    var paused by remember { mutableStateOf(false) }          // focus sur « À suivre » : les titres ne bougent plus
+    val startOnHero = entry.focusKey.let { it == null || it.startsWith("hero|") }      // faux au retour d'une fiche ouverte depuis une rangée
+    var heroFocused by remember { mutableStateOf(startOnHero) }
+    LaunchedEffect(items, paused) {
+        while (items.isNotEmpty() && !paused) {
             // un film est en cours : le bandeau ne travaille plus derrière
-            if (com.tvstream.app.player.PlayerActivity.current?.get() != null) { kotlinx.coroutines.delay(3_000); continue }
+            if (PlayerActivity.current?.get() != null) { kotlinx.coroutines.delay(3_000); continue }
             // fiche du titre suivant préparée pendant l'affichage du titre courant → infos tout de suite
             kotlinx.coroutines.delay(5_000)
             runCatching { Repository.detail(items[(idx + 1) % items.size].url) }
@@ -173,79 +133,177 @@ private fun Hero(entry: Entry, home: HomeData, onTop: () -> Unit = {}) {
             idx = (idx + 1) % items.size
         }
     }
-    val item = com.tvstream.app.ui.components.rememberReadyItem(items, idx)
+    val item = if (items.isEmpty()) null else com.tvstream.app.ui.components.rememberReadyItem(items, idx)
+
+    // descendu dans la page : Retour remonte à la barre d'onglets au lieu de quitter l'app
+    val down by remember { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200 } }
+    androidx.activity.compose.BackHandler(enabled = down) {
+        scope.launch {
+            runCatching { barFocus?.requestFocus() }
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    // sur le bandeau, tout est déjà visible : pas de défilement automatique (la page descendait puis remontait)
+    val usual = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    val onHero = remember { booleanArrayOf(startOnHero) }
+    val scrollSpec = remember(usual) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
+                if (onHero[0]) 0f else usual.calculateScrollDistance(offset, size, containerSize)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().ambientBackground()) {
+        if (item != null) HeroBackdrop(item, heroFocused || !down) {
+            if (listState.firstVisibleItemIndex > 0) 0f else (1f - listState.firstVisibleItemScrollOffset / 420f).coerceIn(0f, 1f)
+        }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides scrollSpec) {
+        LazyColumn(
+            // la page s'efface en passant sous la barre d'onglets (calque seulement quand on est descendu)
+            Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = if (listState.canScrollBackward) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+                .drawWithContent {
+                    drawContent()
+                    if (listState.canScrollBackward) drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.7f to Color.Transparent, 1f to Color.Black,
+                        endY = 92.dp.toPx()), blendMode = BlendMode.DstIn)
+                },
+            state = listState, contentPadding = PaddingValues(bottom = 48.dp)
+        ) {
+            if (item != null) item(key = "hero") {
+                Hero(entry, item, List(minOf(3, items.size - 1)) { items[(idx + 1 + it) % items.size] }, onPause = { paused = it }) { focused ->
+                    heroFocused = focused
+                    onHero[0] = focused
+                    // on revient d'une rangée : remonter tout en haut, d'un seul mouvement
+                    if (focused && listState.canScrollBackward) scope.launch { listState.animateScrollToItem(0) }
+                }
+            }
+            item(key = "resume") { ResumeRow(entry) }
+            itemsIndexed(home.sections, key = { i, s -> "sec$i|${s.title}" }) { si, section ->
+                SectionRow(entry, si, section, mosaic = si % 2 == 0)
+            }
+            // raccourcis qui étaient dans l'ancien menu latéral
+            item(key = "more") {
+                Column(Modifier.padding(top = 18.dp)) {
+                    Text("Raccourcis", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = TvColors.Text,
+                        modifier = Modifier.padding(horizontal = 40.dp))
+                    val rowState = rememberLazyListState()
+                    val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { it.startsWith("x|") }
+                    LazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 40.dp, vertical = 20.dp)) {
+                        itemsIndexed(home.extraLinks.take(6), key = { _, l -> "x|" + l.url }) { i, l ->
+                            Chip(l.title, { nav.push(Screen.Browse(l.title, l.url)) }, onFocused = { entry.focusKey = "x|" + l.url; row.focused("x|" + l.url); Repository.prefetchPage(l.url) },
+                                focusRequester = row.at("x|" + l.url, i), requestInitialFocus = entry.focusKey == "x|" + l.url)
+                        }
+                        item(key = "web") {
+                            Chip("Site en mode web", { PlayerActivity.start(ctx, Prefs.baseUrl, null, PlayerActivity.MODE_WEB) },
+                                focusRequester = row.at("x|web", home.extraLinks.take(6).size), onFocused = { entry.focusKey = "x|web"; row.focused("x|web") }, requestInitialFocus = entry.focusKey == "x|web")
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+/** Image du titre à la une, plein écran derrière la page ; elle s'efface quand on descend. */
+@Composable
+private fun HeroBackdrop(item: MediaItem, active: Boolean, visible: () -> Float) {
+    val ctx = LocalContext.current
+    val ambient = com.tvstream.app.ui.theme.rememberAmbient()
+    val lead = com.tvstream.app.ui.components.rememberTmdbInfo(item.url)?.backdrop ?: com.tvstream.app.ui.components.rememberPoster(item)
+    LaunchedEffect(lead, active) { if (active) com.tvstream.app.ui.theme.Ambient.follow(ctx, lead) }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = visible() }) {
+        com.tvstream.app.ui.components.OverFade(item, Modifier.fillMaxSize(), 800, "heroBg") { it ->
+            val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
+            Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
+                if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
+                else AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.7f))
+            }
+        }
+        // voile de la couleur de l'affiche : texte lisible à gauche et en bas
+        Box(Modifier.fillMaxSize().drawBehind {
+            val c = ambient.bg.value
+            drawRect(Brush.horizontalGradient(0f to c.copy(alpha = 0.94f), 0.32f to c.copy(alpha = 0.66f), 0.64f to Color.Transparent))
+            drawRect(Brush.verticalGradient(0.48f to Color.Transparent, 0.96f to c))
+        })
+    }
+}
+
+/** Bandeau « À la une » : titre, infos et boutons à gauche, les trois titres suivants à droite. */
+@Composable
+private fun Hero(entry: Entry, item: MediaItem, next: List<MediaItem>, onPause: (Boolean) -> Unit, onFocus: (Boolean) -> Unit) {
+    val nav = LocalNav.current
+    @Suppress("UNUSED_VARIABLE") val v = Profiles.version
     // infos (année, durée, genres, synopsis) depuis la fiche, en cache
     val detail by androidx.compose.runtime.produceState<com.tvstream.app.data.Detail?>(null, item.url) {
         value = runCatching { Repository.detail(item.url) }.getOrNull()
     }
-    val hasResume = Profiles.progressList().isNotEmpty()
-
     val top = com.tvstream.app.ui.LocalTopInset.current
-    Box(Modifier.fillMaxWidth().height(top + 330.dp).onFocusChanged {
-        focused = it.hasFocus
-        if (it.hasFocus) onTop()          // bandeau entièrement visible quand on est dessus
-    }) {
-        // fond (style PS4) : affiche floutée sur toute la largeur, assombrie à gauche et en bas
-        com.tvstream.app.ui.components.OverFade(item, Modifier.fillMaxSize(), 800, "heroBg") { it ->
-            Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
-                // image de fond TMDB nette ; sinon affiche floutée
-                val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
-                if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().alpha(0.7f))
-                else AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().blur(40.dp).alpha(0.62f))
-                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to TvColors.Bg.copy(alpha = 0.92f), 0.68f to Color.Transparent)))
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent, 0.5f to Color.Transparent, 1f to TvColors.Bg)))
+    // ▲ depuis les boutons : toujours la barre d'onglets (sinon le focus partait sur les titres de droite)
+    val bar = com.tvstream.app.ui.LocalBarFocus.current
+    // on arrive toujours sur « Voir la fiche » (plusieurs essais : la barre peut avoir pris le focus pendant le chargement)
+    val main = com.tvstream.app.ui.LocalMainTarget.current
+    androidx.compose.runtime.DisposableEffect(main) { main.ready = true; onDispose { main.ready = false } }
+    LaunchedEffect(Unit) {
+        for (wait in longArrayOf(0, 120, 300)) {
+            kotlinx.coroutines.delay(wait)
+            if (entry.focusKey != null) break
+            runCatching { main.fr.requestFocus() }
+        }
+    }
+    val toBar = if (bar == null) Modifier else Modifier.focusProperties { up = bar }
+    Row(Modifier.fillMaxWidth().height(404.dp).padding(start = 40.dp, end = 40.dp, top = top + 10.dp).onFocusChanged { onFocus(it.hasFocus) },
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            androidx.compose.animation.Crossfade(item to detail, animationSpec = androidx.compose.animation.core.tween(500), label = "heroText") { (it, d) ->
+                HeroText(it, d)
+            }
+            Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Chip("Voir la fiche", { nav.push(Screen.Detail(item.url, item.title, item.poster)) }, toBar,
+                    onFocused = { entry.focusKey = "hero|open" },
+                    focusRequester = main.fr, requestInitialFocus = entry.focusKey == "hero|open")
+                val listed = Profiles.inList(item.url)
+                Chip(if (listed) "Dans ma liste" else "Ajouter à ma liste", { Profiles.toggleList(item.url, item.title, item.poster) },
+                    toBar, selected = listed, onFocused = { entry.focusKey = "hero|list" }, requestInitialFocus = entry.focusKey == "hero|list")
             }
         }
-        Row(Modifier.fillMaxSize().padding(start = 40.dp, top = top + 10.dp, end = 40.dp)) {
-            // affiche entière à gauche
-            com.tvstream.app.ui.components.OverFade(item, Modifier, 550, "heroPoster") { it ->
-                AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), it.title, contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(150.dp).height(225.dp).shadow(22.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
-                        .background(TvColors.SurfaceHi))
-            }
-            Spacer(Modifier.width(30.dp))
-            Column(Modifier.weight(1f)) {
-                Text("À LA UNE", style = MaterialTheme.typography.labelSmall, color = TvColors.Accent, modifier = Modifier.padding(top = 4.dp))
-                androidx.compose.animation.Crossfade(item to detail, animationSpec = androidx.compose.animation.core.tween(600), label = "heroText") { (it, d) ->
-                    Column {
-                        Text(it.title, style = MaterialTheme.typography.headlineLarge.copy(fontSize = androidx.compose.ui.unit.TextUnit(32f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                            fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 4.dp))
-                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            it.badges.take(3).forEach { b -> com.tvstream.app.ui.components.Badge(b) }
-                            val meta = listOfNotNull(d?.year, d?.duration, d?.genres?.take(3)?.joinToString(" · ")?.ifEmpty { null }).joinToString("  ·  ")
-                            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyLarge, color = TvColors.TextDim, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = if (it.badges.isEmpty()) 0.dp else 6.dp))
-                        }
-                        Text(d?.synopsis ?: it.subtitle.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = TvColors.Text.copy(alpha = 0.85f),
-                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).fillMaxWidth(0.85f).height(48.dp))
-                    }
-                }
-                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Chip("Voir la fiche", { nav.push(Screen.Detail(item.url, item.title, item.poster)) },
-                        onFocused = { entry.focusKey = "hero|open" },
-                        requestInitialFocus = entry.focusKey == "hero|open" || entry.focusKey == null)
-                    val listed = Profiles.inList(item.url)
-                    Chip(if (listed) "Dans ma liste" else "+ Ma liste", { Profiles.toggleList(item.url, item.title, item.poster) },
-                        selected = listed, onFocused = { entry.focusKey = "hero|list" }, requestInitialFocus = entry.focusKey == "hero|list")
-                }
-                // points de position
-                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items.indices.forEach { i ->
-                        Box(Modifier.height(6.dp).width(if (i == idx % items.size) 18.dp else 6.dp).clip(RoundedCornerShape(3.dp))
-                            .background(if (i == idx % items.size) Color.White else Color.White.copy(alpha = 0.3f)))
-                    }
-                }
+        Spacer(Modifier.width(60.dp))
+        Column(Modifier.width(164.dp).onFocusChanged { onPause(it.hasFocus) }, verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            next.forEachIndexed { i, n ->
+                com.tvstream.app.ui.components.ArtTile(n, true, { nav.push(Screen.Detail(n.url, n.title, n.poster)) },
+                    (if (i == 0) toBar else Modifier).fillMaxWidth().height(84.dp), corner = 12.dp, follow = false, badges = false, onFocused = { entry.focusKey = "hero|open" })
             }
         }
     }
 }
 
-internal fun greeting(): String {
-    val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    val hello = if (h in 5..17) "Bonjour" else "Bonsoir"
-    return Profiles.current?.let { "$hello ${it.name} 👋" } ?: hello
+/** Logo du titre (ou son nom), note et infos, résumé. Hauteur fixe : les boutons ne bougent pas d'un titre à l'autre. */
+@Composable
+private fun HeroText(item: MediaItem, d: com.tvstream.app.data.Detail?) {
+    val tm = com.tvstream.app.ui.components.rememberTmdbInfo(item.url)
+    Column {
+        Box(Modifier.height(112.dp), contentAlignment = Alignment.BottomStart) {
+            if (tm?.logo != null) AsyncImage(tm.logo, item.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
+                modifier = Modifier.width(330.dp).height(108.dp))
+            else Text(com.tvstream.app.data.Tmdb.cleanTitle(item.title), fontSize = 44.sp, lineHeight = 46.sp, fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp, color = TvColors.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        InfoLine(tm?.rating, listOfNotNull(d?.year, d?.duration, d?.genres?.take(2)?.joinToString(", ")?.ifEmpty { null }), Modifier.padding(top = 14.dp).height(22.dp))
+        Text(d?.synopsis ?: item.subtitle.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = TvColors.Text,
+            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp).widthIn(max = 450.dp).height(70.dp))
+    }
+}
+
+/** Note puis infos courtes, sur une ligne. */
+@Composable
+internal fun InfoLine(rating: Double?, infos: List<String>, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(13.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (rating != null && rating > 0) Text("★ " + String.format(java.util.Locale.FRANCE, "%.1f", rating),
+            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = com.tvstream.app.ui.theme.Ambient.tint.accent)
+        infos.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = TvColors.Text.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
 }
 
 /** « La liste de <nom> » : titres ajoutés par le profil. */
@@ -258,18 +316,20 @@ internal fun WatchListRow(entry: Entry) {
     Column(Modifier.padding(top = 4.dp)) {
         Text(Profiles.listName(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             color = TvColors.Text, modifier = Modifier.padding(horizontal = com.tvstream.app.ui.LocalDims.current.pad))
+        val rowState = rememberLazyListState()
+        val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { it.startsWith("l|") }
         LazyRow(
-            state = rememberLazyListState(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 26.dp else 12.dp),
+            modifier = row.modifier, state = rowState,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 16.dp else 12.dp),
         ) {
-            itemsIndexed(items, key = { _, it -> "l|" + it.url }) { _, it ->
+            itemsIndexed(items, key = { _, it -> "l|" + it.url }) { i, it ->
                 val key = "l|${it.url}"
                 PosterCard(
                     MediaItem(it.url, it.title, it.poster),
                     onClick = { nav.push(Screen.Detail(it.url, it.title, it.poster)) },
-                    requestInitialFocus = entry.focusKey == key,
-                    onFocused = { entry.focusKey = key },
+                    focusRequester = row.at(key, i), requestInitialFocus = entry.focusKey == key,
+                    onFocused = { entry.focusKey = key; row.focused(key) },
                 )
             }
         }
@@ -277,35 +337,49 @@ internal fun WatchListRow(entry: Entry) {
 }
 
 @Composable
-internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: String = "s") {
+internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: String = "s", mosaic: Boolean = false) {
     val nav = LocalNav.current
+    val tv = com.tvstream.app.ui.LocalIsTv.current
+    // mosaïque : seulement s'il y a assez d'affiches (les listes texte restent en rangée)
+    val big = tv || com.tvstream.app.ui.LocalWide.current
+    val blocks = remember(section, mosaic, big) {
+        if (mosaic && section.items.size >= 4 && section.items.none { it.isTextOnly }) section.items.chunked(com.tvstream.app.ui.components.mosaicSize(big)) else null
+    }
     Column(Modifier.padding(top = 18.dp)) {
         Row(Modifier.padding(horizontal = com.tvstream.app.ui.LocalDims.current.pad), verticalAlignment = Alignment.CenterVertically) {
-            Text(section.title, style = if (com.tvstream.app.ui.LocalIsTv.current) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+            // le carrousel du site porte le slogan du site, pas un titre de rubrique
+            Text(if (section.title.contains("streaming", true)) "À l'affiche" else section.title, style = if (com.tvstream.app.ui.LocalIsTv.current) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold, color = TvColors.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Spacer(Modifier.width(12.dp))
             Text("${section.items.size}", style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim)
         }
         Spacer(Modifier.height(4.dp))
+        val rowState = rememberLazyListState()
+        val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { k -> k.startsWith("$keyPrefix$si|") }
         LazyRow(
-            state = rememberLazyListState(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 26.dp else 12.dp),
+            modifier = row.modifier, state = rowState,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 16.dp else 12.dp),
         ) {
-            itemsIndexed(section.items, key = { _, it -> it.url }) { i, item ->
+            if (blocks != null) itemsIndexed(blocks, key = { _, b -> b[0].url }) { bi, block ->
+                com.tvstream.app.ui.components.MosaicBlock(block, bi % 2 == 1,
+                    (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 52).coerceAtMost(420).dp,
+                    { "$keyPrefix$si|${it.url}" }, entry.focusKey, { entry.focusKey = it; row.focused(it) }, { nav.push(Screen.Detail(it.url, it.title, it.poster)) }, { k, left -> row.at(k, bi, left) })
+            }
+            else itemsIndexed(section.items, key = { _, it -> it.url }) { i, item ->
                 val key = "$keyPrefix$si|${item.url}"
                 PosterCard(
                     item,
                     onClick = { nav.push(Screen.Detail(item.url, item.title, item.poster)) },
-                    requestInitialFocus = entry.focusKey == key,
-                    onFocused = { entry.focusKey = key },
+                    focusRequester = row.at(key, i), requestInitialFocus = entry.focusKey == key,
+                    onFocused = { entry.focusKey = key; row.focused(key) },
                 )
             }
             section.moreUrl?.let { more ->
                 item(key = "more") {
                     val key = "s$si|more"
                     Chip("Voir tout ›", { nav.push(Screen.Browse(section.title, more)) },
-                        Modifier.padding(top = 80.dp), onFocused = { entry.focusKey = key; Repository.prefetchPage(more) },
+                        Modifier.padding(top = 80.dp), onFocused = { entry.focusKey = key; row.focused(key); Repository.prefetchPage(more) }, focusRequester = row.at(key, -1),
                         requestInitialFocus = entry.focusKey == key)
                 }
             }
@@ -342,15 +416,17 @@ internal fun ResumeRow(entry: Entry) {
     }
     Column(Modifier.padding(top = 4.dp)) {
         Row(Modifier.padding(horizontal = com.tvstream.app.ui.LocalDims.current.pad), verticalAlignment = Alignment.CenterVertically) {
-            Text("Reprendre · ${Profiles.current?.name.orEmpty()}", style = MaterialTheme.typography.headlineSmall,
+            Text("Reprendre", style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold, color = TvColors.Text)
             if (isTv) Text("Maintiens OK pour retirer un titre", style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim,
                 modifier = Modifier.padding(start = 16.dp))
         }
+        val rowState = rememberLazyListState()
+        val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { k -> items.any { "r|${it.meta.pageUrl}" == k } }
         LazyRow(
-            state = rememberLazyListState(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 26.dp else 12.dp),
+            modifier = row.modifier, state = rowState,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 16.dp else 12.dp),
         ) {
             itemsIndexed(items, key = { _, p -> "r|" + p.meta.pageUrl }) { i, p ->
                 val key = "r|${p.meta.pageUrl}"
@@ -368,9 +444,9 @@ internal fun ResumeRow(entry: Entry) {
                         }
                     },
                     onRemove = { asked = p },
-                    focusRequester = if (key == nextKey) nextFocus else null,
+                    focusRequester = if (key == nextKey) nextFocus else row.at(key, i),
                     requestInitialFocus = entry.focusKey == key,
-                    onFocused = { entry.focusKey = key },
+                    onFocused = { entry.focusKey = key; row.focused(key) },
                 )
             }
         }

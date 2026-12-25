@@ -64,7 +64,7 @@ fun CastPicker(onClose: () -> Unit) {
             Modifier.widthIn(max = 520.dp).fillMaxWidth(0.92f).clip(RoundedCornerShape(22.dp)).background(TvColors.Surface)
                 .clickable(enabled = false) {}.padding(22.dp)
         ) {
-            Text("📺  Regarder sur la TV", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Regarder sur la TV", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
             Text("Ouvre Arasaka sur la TV (même Wi-Fi) : elle apparaît ici.", color = TvColors.TextDim,
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
             if (Cast.devices.isEmpty()) Text("Recherche des TV…", color = TvColors.TextDim, style = MaterialTheme.typography.bodyLarge)
@@ -76,7 +76,7 @@ fun CastPicker(onClose: () -> Unit) {
                         .clickable { Cast.target = d; onClose() }.padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(if (on) "✓" else "📺", color = Color.White, modifier = Modifier.padding(end = 12.dp))
+                    Text(if (on) "✓" else "•", color = Color.White, modifier = Modifier.padding(end = 12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(d.name, color = Color.White, style = MaterialTheme.typography.titleMedium)
                         Text(if (on) "${d.host} · connectée" else d.host, color = TvColors.TextDim, style = MaterialTheme.typography.bodySmall)
@@ -104,7 +104,7 @@ fun CastPicker(onClose: () -> Unit) {
             msg?.let { Text(it, color = TvColors.Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (Cast.target != null) Chip("📱  Se déconnecter", { Cast.disconnect(); onClose() })
+                if (Cast.target != null) Chip("Se déconnecter", { Cast.disconnect(); onClose() })
                 Chip("Fermer", onClose)
             }
         }
@@ -139,7 +139,7 @@ fun RemoteScreen() {
         Spacer(Modifier.height(36.dp))
         val s = st
         when {
-            Cast.target == null -> Text("Choisis une TV avec 📺 sur une fiche.", color = TvColors.TextDim)
+            Cast.target == null -> Text("Choisis une TV avec « Regarder sur la TV » sur une fiche.", color = TvColors.TextDim)
             lost -> Text("TV injoignable. Arasaka est-il ouvert sur la TV, sur le même Wi-Fi ?", color = TvColors.Accent, textAlign = TextAlign.Center)
             s == null || !s.optBoolean("active") -> Text("Rien en lecture sur la TV.", color = TvColors.TextDim)
             else -> {
@@ -178,7 +178,7 @@ fun RemoteScreen() {
             }
         }
         Spacer(Modifier.height(30.dp))
-        Chip("⏹  Arrêter la vidéo sur la TV", { send("stop") })
+        Chip("Arrêter la vidéo sur la TV", { send("stop") })
         // taper la recherche au clavier du téléphone, résultats sur la TV
         Spacer(Modifier.height(28.dp))
         var q by remember { mutableStateOf("") }
@@ -192,16 +192,16 @@ fun RemoteScreen() {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Rechercher sur la TV…") },
-                leadingIcon = { Text("🔍") }, shape = RoundedCornerShape(28.dp),
+                leadingIcon = { com.tvstream.app.ui.components.LineIcon(com.tvstream.app.ui.components.Ico.SEARCH, TvColors.TextDim, 20.dp) }, shape = RoundedCornerShape(28.dp),
                 keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { sendSearch() }),
                 modifier = Modifier.weight(1f))
             Spacer(Modifier.size(8.dp))
-            Chip("📺", { sendSearch() })
+            Chip("Envoyer", { sendSearch() })
         }
         qMsg?.let { Text(it, color = TvColors.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
         Spacer(Modifier.height(12.dp))
-        Chip("📱  Se déconnecter de la TV", { Cast.disconnect(); nav.pop() })
+        Chip("Se déconnecter de la TV", { Cast.disconnect(); nav.pop() })
     }
 }
 
@@ -211,5 +211,5 @@ private fun RoundBtn(label: String, size: androidx.compose.ui.unit.Dp, accent: B
         Modifier.size(size).clip(CircleShape).background(if (accent) TvColors.Accent else Color.White.copy(alpha = 0.10f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = Color.White, fontSize = if (accent) 26.sp else 15.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold) }
+    ) { Text(label, color = if (accent) TvColors.Ink else Color.White, fontSize = if (accent) 26.sp else 15.sp, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold) }
 }

@@ -3,7 +3,8 @@ package com.tvstream.app.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
@@ -12,9 +13,16 @@ import com.tvstream.app.R
 import kotlin.math.roundToInt
 
 /**
- * Logo « arasaka » sans son fond noir : recadré sur le texte et dessiné en mode « éclaircir »
- * (le noir prend la couleur du fond de l'app, seul le rouge reste).
+ * Logo « arasaka » sans son fond noir : recadré sur le texte ; le noir devient transparent
+ * et le rouge reste exactement le même sur toutes les couleurs de fond.
  */
+private val RED_ON_CLEAR = ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+    0f, 0f, 0f, 0f, 229f,
+    0f, 0f, 0f, 0f, 9f,
+    0f, 0f, 0f, 0f, 20f,
+    1.1f, 0f, 0f, 0f, 0f,       // opacité = quantité de rouge
+)))
+
 @Composable
 fun ArasakaWordmark(modifier: Modifier = Modifier) {
     val img: ImageBitmap = ImageBitmap.imageResource(R.drawable.arasaka_logo)
@@ -32,7 +40,7 @@ fun ArasakaWordmark(modifier: Modifier = Modifier) {
             srcSize = IntSize(img.width, bandH),
             dstOffset = IntOffset(((size.width - dstW) / 2f).roundToInt(), ((size.height - dstH) / 2f).roundToInt()),
             dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
-            blendMode = BlendMode.Lighten,
+            colorFilter = RED_ON_CLEAR,
         )
     }
 }

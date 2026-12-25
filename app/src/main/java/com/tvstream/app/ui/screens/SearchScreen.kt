@@ -1,16 +1,33 @@
 package com.tvstream.app.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.text.font.FontWeight
+import com.tvstream.app.ui.components.ArtTile
+import com.tvstream.app.ui.components.Chip
+import com.tvstream.app.ui.components.Ico
+import com.tvstream.app.ui.components.LineIcon
+import com.tvstream.app.ui.components.PageHeader
+import com.tvstream.app.ui.components.PosterCard
+import com.tvstream.app.ui.theme.ambientBackground
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,14 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -35,11 +47,9 @@ import androidx.compose.ui.unit.dp
 import com.tvstream.app.data.MediaItem
 import com.tvstream.app.data.Repository
 import com.tvstream.app.ui.Entry
-import com.tvstream.app.ui.components.tvTextField
 import com.tvstream.app.ui.theme.TvColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import androidx.compose.ui.focus.onFocusChanged
 
 @Composable
 fun SearchScreen(entry: Entry) {
@@ -51,15 +61,12 @@ fun SearchScreen(entry: Entry) {
     @Suppress("UNCHECKED_CAST")
     var results by remember { mutableStateOf((entry.cache["r"] as? List<MediaItem>).orEmpty()) }
     var status by remember { mutableStateOf<String?>(null) }
-    val fieldFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
 
     val tv = com.tvstream.app.ui.LocalIsTv.current
     LaunchedEffect(Unit) {
         Repository.prewarmSearch()
-        // TV : focus direct sur le champ (télécommande). Téléphone : rien, le clavier s'ouvre quand on touche le champ.
-        if (tv && entry.focusKey == null && !fromPhone) runCatching { fieldFocus.requestFocus() }
     }
 
     // recherche seulement quand on valide (touche Rechercher / OK du clavier, ou en quittant le champ) :
@@ -81,71 +88,81 @@ fun SearchScreen(entry: Entry) {
         }
     }
 
-    MediaGrid(
-        entry = entry,
-        title = "Recherche",
-        items = results,
-        gridState = rememberLazyGridState(),
-        focusFirst = fromPhone,
-        subtitle = if (results.isNotEmpty()) "${results.size} résultats" else "Films, séries et animés",
-        header = {
-            Column(Modifier.fillMaxWidth().padding(top = if (tv) 16.dp else 4.dp, bottom = 8.dp),
-                horizontalAlignment = if (tv) Alignment.Start else Alignment.CenterHorizontally) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    placeholder = { Text(if (tv) "OK pour écrire, puis Rechercher sur le clavier" else "Film, série, animé… puis Rechercher", maxLines = 1) },
-                    leadingIcon = if (tv) null else ({ Text("🔍") }),
-                    trailingIcon = if (tv || query.isEmpty()) null else ({
-                        Text("✕", color = TvColors.TextDim, modifier = Modifier.clickable { query = ""; submitted = ""; results = emptyList(); status = null }.padding(12.dp))
-                    }),
-                    shape = if (tv) OutlinedTextFieldDefaults.shape else RoundedCornerShape(28.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        submit()
-                        keyboard?.hide()
-                        focus.moveFocus(FocusDirection.Down)
-                    }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = TvColors.Focus,
-                        unfocusedBorderColor = if (tv) TvColors.SurfaceHi else Color(0x33FFFFFF),
-                        cursorColor = TvColors.Accent,
-                        focusedContainerColor = if (tv) Color.Transparent else Color(0x1AFFFFFF),
-                        unfocusedContainerColor = if (tv) Color.Transparent else Color(0x14FFFFFF),
-                    ),
-                    textStyle = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.fillMaxWidth(if (tv) 0.7f else 1f).focusRequester(fieldFocus)
-                        .onFocusChanged { if (!it.isFocused && query.trim() != submitted) submit() }
-                        .tvTextField(focus, keyboard),
-                )
-                // téléphone relié à une TV : la recherche peut s'afficher sur la TV
-                if (!tv && com.tvstream.app.data.Cast.target != null) {
-                    val castScope = androidx.compose.runtime.rememberCoroutineScope()
-                    Spacer(Modifier.height(10.dp))
-                    com.tvstream.app.ui.components.Chip("📺  Afficher sur la TV", {
-                        val q = query.trim()
-                        if (q.length < 2) { status = "Tape au moins 2 lettres"; return@Chip }
-                        keyboard?.hide()
-                        castScope.launch {
-                            status = if (com.tvstream.app.data.Cast.search(q)) "Recherche « $q » affichée sur la TV"
-                                else "La TV ne répond pas : Arasaka est-il ouvert dessus ?"
-                        }
-                    })
+    if (tv) {
+        TvSearch(entry, query, { f -> query = f(query); if (query.isEmpty()) submitted = ""; if (results.isEmpty() && status != "Recherche…") status = null }, { submit() }, results, status, fromPhone)
+        return
+    }
+    val nav = com.tvstream.app.ui.LocalNav.current
+    val castScope = androidx.compose.runtime.rememberCoroutineScope()
+    val ideas by androidx.compose.runtime.produceState(emptyList<MediaItem>()) { value = searchIdeas() }
+    val found = results.isNotEmpty()
+    val wide = com.tvstream.app.ui.LocalWide.current
+    val side = com.tvstream.app.ui.LocalDims.current.pad
+    fun open(it: MediaItem) = nav.push(com.tvstream.app.ui.Screen.Detail(it.url, it.title, it.poster))
+    Column(Modifier.fillMaxSize().ambientBackground(0.5f)) {
+        Column(Modifier.padding(horizontal = side)) {
+            PageHeader("Recherche")
+            // champ toujours visible, même en faisant défiler
+            TextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                placeholder = { Text("Film, série ou animé", maxLines = 1) },
+                leadingIcon = { LineIcon(Ico.SEARCH, TvColors.Text, 20.dp) },
+                trailingIcon = if (query.isEmpty()) null else ({
+                    Text("✕", color = TvColors.Text, modifier = Modifier.clickable(onClickLabel = "Effacer") {
+                        query = ""; submitted = ""; results = emptyList(); status = null
+                    }.padding(14.dp))
+                }),
+                shape = RoundedCornerShape(28.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submit(); keyboard?.hide(); focus.clearFocus() }),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.White.copy(alpha = 0.18f), unfocusedContainerColor = Color.White.copy(alpha = 0.13f),
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = TvColors.Accent,
+                    focusedTextColor = TvColors.Text, unfocusedTextColor = TvColors.Text,
+                    focusedPlaceholderColor = TvColors.Text.copy(alpha = 0.7f), unfocusedPlaceholderColor = TvColors.Text.copy(alpha = 0.7f),
+                ),
+                textStyle = MaterialTheme.typography.bodyLarge, modifier = if (wide) Modifier.widthIn(max = 640.dp).fillMaxWidth() else Modifier.fillMaxWidth(),
+            )
+            // téléphone relié à une TV : la recherche peut s'afficher sur la TV
+            if (com.tvstream.app.data.Cast.target != null) Chip("Afficher sur la TV", {
+                val q = query.trim()
+                if (q.length < 2) { status = "Tape au moins 2 lettres"; return@Chip }
+                keyboard?.hide()
+                castScope.launch {
+                    status = if (com.tvstream.app.data.Cast.search(q)) "Recherche « $q » affichée sur la TV"
+                        else "La TV ne répond pas : Arasaka est-il ouvert dessus ?"
                 }
-                status?.let {
-                    Spacer(Modifier.height(10.dp))
-                    Text(it, color = TvColors.TextDim, style = MaterialTheme.typography.bodyLarge)
-                }
-                if (!tv && status == null && results.isEmpty()) {
-                    // téléphone, rien de tapé : petite aide centrée
-                    Spacer(Modifier.height(48.dp))
-                    Text("🎬  📺  🐉", style = MaterialTheme.typography.headlineMedium)
-                    Spacer(Modifier.height(10.dp))
-                    Text("Tape le titre puis Rechercher :\nles résultats des deux sites s'affichent.",
-                        color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                }
+            }, Modifier.padding(top = 10.dp))
+            Text(status ?: if (found) "${results.size} résultats" else "À découvrir", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold, color = TvColors.Text, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp))
+        }
+        val pad = PaddingValues(start = side, end = side, bottom = 24.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)
+        if (found) LazyVerticalGrid(if (wide) GridCells.Adaptive(150.dp) else GridCells.Fixed(3), state = rememberResultsState(results), contentPadding = pad,
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            items(results.size, key = { results[it].url }, span = { GridItemSpan(if (results[it].isTextOnly) maxLineSpan else 1) }) { i ->
+                BoxWithConstraints { PosterCard(results[i], { open(results[i]) }, width = maxWidth) }
             }
-        },
-    )
+        }
+        // tablette à l'horizontale : images larges et affiches mêlées, six par bloc de deux lignes
+        else if (status == null && wide) LazyVerticalGrid(GridCells.Fixed(6), contentPadding = pad,
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(ideas.size - ideas.size % 8, key = { ideas[it].url }, span = { GridItemSpan(if (it % 8 == 0 || it % 8 == 7) 3 else 1) }) { i ->
+                ArtTile(ideas[i], i % 8 == 0 || i % 8 == 7, { open(ideas[i]) }, Modifier.fillMaxWidth().height(264.dp), corner = 20.dp)
+            }
+        }
+        // rien de cherché : affiches de l'accueil en mosaïque
+        else if (status == null) LazyVerticalStaggeredGrid(StaggeredGridCells.Fixed(2), contentPadding = pad,
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalItemSpacing = 12.dp) {
+            items(ideas.size, key = { ideas[it].url },
+                span = { if (it % 5 == 4) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane }) { i ->
+                val wide = i % 5 == 4
+                val h = when { wide -> 180.dp; i % 5 == 0 || i % 5 == 2 -> 256.dp; else -> 206.dp }   // deux colonnes de même hauteur
+                ArtTile(ideas[i], wide, { open(ideas[i]) }, Modifier.fillMaxWidth().height(h), corner = 20.dp)
+            }
+        }
+    }
 }
+
+/** Titres proposés tant que rien n'est cherché : ceux de l'accueil. */
+internal suspend fun searchIdeas(): List<MediaItem> = runCatching { Repository.home() }.getOrNull()?.sections.orEmpty()
+    .flatMap { it.items }.filter { it.poster != null }.distinctBy { it.url }.take(36)

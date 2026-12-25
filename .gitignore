@@ -29,3 +29,7 @@ Thumbs.db
 # clés de signature
 *.keystore
 *.jks
+
+# SDK Discord (téléchargé depuis le portail développeur, licence Discord : pas dans le dépôt)
+app/libs/discord_partner_sdk*.aar
+.cxx/

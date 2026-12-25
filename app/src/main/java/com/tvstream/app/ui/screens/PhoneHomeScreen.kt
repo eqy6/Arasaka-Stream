@@ -13,10 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,22 +32,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.tvstream.app.data.Detail
 import com.tvstream.app.data.HomeData
@@ -60,61 +55,61 @@ import com.tvstream.app.ui.Screen
 import com.tvstream.app.ui.components.ArasakaWordmark
 import com.tvstream.app.ui.components.Avatar
 import com.tvstream.app.ui.components.Chip
+import com.tvstream.app.ui.components.OverFade
+import com.tvstream.app.ui.components.largePoster
+import com.tvstream.app.ui.components.rememberPoster
+import com.tvstream.app.ui.components.rememberReadyItem
+import com.tvstream.app.ui.components.rememberTmdbInfo
+import com.tvstream.app.ui.theme.Ambient
 import com.tvstream.app.ui.theme.TvColors
+import com.tvstream.app.ui.theme.ambientBackground
 
-/** Accueil téléphone : en-tête (logo + avatar), bandeau « À la une » vertical, puis les rangées. */
+/** Accueil téléphone : logo et profil, grande affiche, raccourcis, Reprendre, puis la mosaïque. */
 @Composable
 internal fun PhoneHomeContent(entry: Entry, home: HomeData) {
     val nav = LocalNav.current
     @Suppress("UNUSED_VARIABLE") val v = Profiles.version
     LazyColumn(
-        Modifier.fillMaxSize(), state = rememberLazyListState(),
+        Modifier.fillMaxSize().ambientBackground(0.5f), state = rememberLazyListState(),
         contentPadding = PaddingValues(bottom = 32.dp + LocalDims.current.bottomInset),
     ) {
-        item(key = "phero") {
-            PhoneHero(home) {
-            Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        item(key = "ptop") {
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LocalDims.current.pad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 ArasakaWordmark(Modifier.width(170.dp).height(30.dp))
                 Spacer(Modifier.weight(1f))
                 Profiles.current?.let { p ->
-                    Avatar(p.avatar, 38.dp, Modifier.clip(CircleShape).clickable { nav.resetTo(Screen.Profiles) })
+                    Avatar(p.avatar, 40.dp, Modifier.clip(CircleShape).clickable(onClickLabel = "Changer de profil") { nav.resetTo(Screen.Profiles) })
                 }
             }
-            // raccourcis (sur TV ils sont dans le menu de gauche)
+        }
+        item(key = "phero") { PhoneHero(home) }
+        item(key = "pshort") {
             val shortcuts = buildList {
-                home.films?.let { add("🎬 Films" to { nav.push(Screen.Browse("Films", it.url)) }) }
-                home.series?.let { add("📺 Séries" to { nav.push(Screen.Browse("Séries", it.url)) }) }
-                if (home.genres.isNotEmpty()) add("🎭 Genres" to { nav.push(Screen.Genres(home.genres)) })
+                home.films?.let { add("Films" to { nav.push(Screen.Browse("Films", it.url)) }) }
+                home.series?.let { add("Séries" to { nav.push(Screen.Browse("Séries", it.url)) }) }
+                if (home.genres.isNotEmpty()) add("Genres" to { nav.push(Screen.Genres(home.genres)) })
                 home.extraLinks.take(3).forEach { l -> add(l.title to { nav.push(Screen.Browse(l.title, l.url)) }) }
             }
-            androidx.compose.foundation.lazy.LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-            ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = LocalDims.current.pad, vertical = 14.dp)) {
                 items(shortcuts.size) { i ->
                     val (label, action) = shortcuts[i]
-                    Chip(label, action, padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp))
+                    Chip(label, action, padding = PaddingValues(horizontal = 16.dp, vertical = 10.dp))
                 }
-            }
             }
         }
         item(key = "resume") { ResumeRow(entry) }
         itemsIndexed(home.sections, key = { i, s -> "psec$i|${s.title}" }) { si, section ->
-            SectionRow(entry, si, section)
+            SectionRow(entry, si, section, mosaic = si % 2 == 0)
         }
     }
 }
 
-/** Bandeau vertical : affiche en grand, défile seul toutes les 7 s, balayage gauche/droite au doigt. */
+/** Grande affiche : change seule toutes les 7 s, ou d'un balayage du doigt. Ses couleurs donnent le ton de la page. */
 @Composable
-private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
+private fun PhoneHero(home: HomeData) {
     val nav = LocalNav.current
-    val items = remember(home) {
-        home.sections.firstOrNull { s -> s.items.count { it.poster != null } >= 3 }?.items?.filter { it.poster != null }?.take(8) ?: emptyList()
-    }
+    val ctx = LocalContext.current
+    val items = remember(home) { heroItems(home) }
     if (items.isEmpty()) return
     var idx by remember { mutableIntStateOf(0) }
     var tick by remember { mutableIntStateOf(0) }   // relance le minuteur après un balayage
@@ -127,80 +122,55 @@ private fun PhoneHero(home: HomeData, top: @Composable () -> Unit) {
             kotlinx.coroutines.delay(3_000); idx = (idx + 1) % items.size
         }
     }
-    val item = com.tvstream.app.ui.components.rememberReadyItem(items, idx)
+    val item = rememberReadyItem(items, idx)
     val detail by produceState<Detail?>(null, item.url) { value = runCatching { Repository.detail(item.url) }.getOrNull() }
+    val tm = rememberTmdbInfo(item.url)
+    val poster = rememberPoster(item)
+    LaunchedEffect(poster) { Ambient.follow(ctx, poster) }
 
+    val wide = com.tvstream.app.ui.LocalWide.current
+    val screenH = LocalConfiguration.current.screenHeightDp
     Box(
-        Modifier.fillMaxWidth().pointerInput(items) {
-            var total = 0f
-            detectHorizontalDragGestures(
-                onDragStart = { total = 0f },
-                onDragEnd = {
-                    if (total < -80) { idx = (idx + 1) % items.size; tick++ }
-                    else if (total > 80) { idx = (idx - 1 + items.size) % items.size; tick++ }
-                },
-            ) { _, dx -> total += dx }
-        }
+        Modifier.fillMaxWidth().padding(horizontal = LocalDims.current.pad).height((screenH * 0.56f).coerceIn(320f, 520f).dp).clip(RoundedCornerShape(26.dp))
+            .pointerInput(items) {
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = {
+                        if (total < -80) { idx = (idx + 1) % items.size; tick++ }
+                        else if (total > 80) { idx = (idx - 1 + items.size) % items.size; tick++ }
+                    },
+                ) { _, dx -> total += dx }
+            }
+            .clickable { nav.push(Screen.Detail(item.url, item.title, item.poster)) }
     ) {
-        // fond : affiche floutée derrière tout le haut (logo, raccourcis, bandeau), fondue en douceur vers le bas
-        // (le masque est autour du fondu et chaque fond est opaque : rien ne saute quand l'ancien est retiré)
-        com.tvstream.app.ui.components.OverFade(item, Modifier.matchParentSize()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        // masque progressif (courbe douce, pas une coupure linéaire)
-                        drawRect(
-                            Brush.verticalGradient(
-                                0f to Color.Black, 0.45f to Color.Black, 0.62f to Color.Black.copy(alpha = 0.82f),
-                                0.75f to Color.Black.copy(alpha = 0.55f), 0.86f to Color.Black.copy(alpha = 0.26f),
-                                0.94f to Color.Black.copy(alpha = 0.08f), 1f to Color.Transparent,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    }, 600, "phoneHeroBg") { it ->
-            Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
-                // image de fond TMDB (légèrement floutée derrière l'affiche) ; sinon l'affiche très floutée
-                val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
-                if (bg != null) AsyncImage(bg, null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().blur(6.dp, BlurredEdgeTreatment.Unbounded).alpha(0.6f))
-                else AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().blur(40.dp, BlurredEdgeTreatment.Unbounded).alpha(0.6f))
-                // haut assombri pour la lisibilité du logo
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.55f), 0.25f to Color.Transparent)))
-            }
+        OverFade(item, Modifier.fillMaxSize(), 500, "phoneHero") { it ->
+            // tablette à l'horizontale : image large du titre, l'affiche en hauteur serait coupée
+            val large = if (wide) com.tvstream.app.ui.components.rememberWide(it) else null
+            val poster = largePoster(rememberPoster(it))
+            val image = if (large != null) largePoster(large.replace("/w780/", "/w1280/")) else poster
+            AsyncImage(image, it.title, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize().background(TvColors.Surface))
         }
-        Column(Modifier.fillMaxWidth().padding(bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            top()
-            Column(Modifier.fillMaxWidth().padding(top = 10.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(greeting(), style = MaterialTheme.typography.titleMedium, color = TvColors.TextDim)
-            // affiche, titre et infos changent ensemble (sinon le titre suivant apparaît sur l'ancienne affiche)
-            // pleine largeur + centré : pendant le fondu, l'ancienne et la nouvelle affiche sont superposées
-            // (sinon la boîte du fondu prend la largeur du plus long titre et aligne à gauche → décalage puis saut)
-            com.tvstream.app.ui.components.OverFade(item, Modifier.fillMaxWidth(), 450, "phoneHeroPoster") { it ->
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                    AsyncImage(com.tvstream.app.ui.components.rememberPoster(it), it.title, contentScale = ContentScale.Crop,
-                        modifier = Modifier.padding(top = 10.dp).width(200.dp).height(300.dp)
-                            .shadow(28.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
-                            .background(TvColors.Surface)
-                            .clickable { nav.push(Screen.Detail(it.url, it.title, it.poster)) })
-                }
+        if (wide) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.8f), 0.4f to Color.Black.copy(alpha = 0.45f), 0.75f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 0.92f to Color.Black.copy(alpha = if (wide) 0.6f else 0.88f))))
+        // texte : remplacé d'un coup (deux titres superposés seraient illisibles)
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if (wide) 0.56f else 1f).padding(if (wide) 32.dp else 18.dp)) {
+            if (wide && tm?.logo != null) AsyncImage(tm.logo, item.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.width(360.dp).height(if (screenH < 700) 80.dp else 120.dp))
+            else Text(com.tvstream.app.data.Tmdb.cleanTitle(item.title), fontSize = if (wide) 42.sp else 28.sp, lineHeight = if (wide) 45.sp else 31.sp, fontWeight = FontWeight.ExtraBold,
+                color = TvColors.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            InfoLine(tm?.rating, listOfNotNull(detail?.year, detail?.duration, detail?.genres?.firstOrNull()), Modifier.padding(top = if (wide) 14.dp else 6.dp).height(22.dp))
+            if (wide) (detail?.synopsis ?: tm?.overview)?.let {
+                Text(it, style = MaterialTheme.typography.bodyLarge, color = TvColors.Text, maxLines = if (screenH < 700) 2 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
             }
-            // texte : remplacé d'un coup (deux titres superposés seraient illisibles)
-            Text(item.title, style = MaterialTheme.typography.headlineSmall, color = TvColors.Text, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
-            val meta = listOfNotNull(detail?.year, detail?.duration, detail?.genres?.take(2)?.joinToString(" / ")?.ifEmpty { null }).joinToString("  •  ")
-            Text(meta, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Chip("▶  Voir", { nav.push(Screen.Detail(item.url, item.title, item.poster)) })
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.clip(RoundedCornerShape(24.dp)).background(TvColors.Ivory)
+                    .clickable { nav.push(Screen.Detail(item.url, item.title, item.poster)) }.padding(horizontal = 24.dp, vertical = 13.dp)) {
+                    Text("Voir la fiche", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, color = TvColors.Ink)
+                }
                 val listed = Profiles.inList(item.url)
-                Chip(if (listed) "✓ Ma liste" else "+ Ma liste", { Profiles.toggleList(item.url, item.title, item.poster) }, selected = listed)
-            }
-            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items.indices.forEach { i ->
-                    Box(Modifier.height(5.dp).width(if (i == idx % items.size) 18.dp else 5.dp).clip(RoundedCornerShape(3.dp))
-                        .background(if (i == idx % items.size) TvColors.Accent else TvColors.TextDim.copy(alpha = 0.5f)))
-                }
-            }
+                Chip(if (listed) "Dans ma liste" else "Ma liste", { Profiles.toggleList(item.url, item.title, item.poster) }, selected = listed,
+                    padding = PaddingValues(horizontal = 18.dp, vertical = 12.dp))
             }
         }
     }

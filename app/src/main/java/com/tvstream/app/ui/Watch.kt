@@ -19,6 +19,10 @@ fun buildMeta(d: Detail, lang: LangGroup?, epIndex: Int, ep: Episode?, playerInd
     playerIndex = playerIndex, playerName = p.name, playerClick = p.click, playerUrl = p.url,
 )
 
+/** Page à ouvrir pour ce lecteur quand ce n'est pas la fiche : page de l'épisode, ou de la langue choisie (Anime-Sama). */
+fun episodePageFor(ep: Episode?, p: Player): String? =
+    ep?.pageUrl?.takeIf { ep.players.isEmpty() || p.click?.tag == com.tvstream.app.data.AnimeSama.SELECT }
+
 /** Minute de reprise pour cette lecture (même épisode, pas terminé), et le lecteur choisi devient celui de la reprise. */
 fun resumeSeekFor(meta: WatchMeta): Double {
     val prog = Profiles.progressFor(meta.pageUrl)
@@ -67,7 +71,7 @@ suspend fun nextEpisodeMeta(m: WatchMeta): WatchMeta? {
     val plIdx = players.indexOfFirst { it.name == m.playerName }.takeIf { it >= 0 }
         ?: m.playerIndex.takeIf { it in players.indices } ?: 0
     val pl = players.getOrNull(plIdx) ?: return null
-    return buildMeta(d, g, idx, ep, plIdx, pl, ep.pageUrl?.takeIf { ep.players.isEmpty() })
+    return buildMeta(d, g, idx, ep, plIdx, pl, episodePageFor(ep, pl))
 }
 
 fun fmtTime(sec: Double): String {

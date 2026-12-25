@@ -191,8 +191,8 @@ object SiteParser {
                 val alt = (img.attr("alt") + img.attr("src")).lowercase()
                 if (alt.contains("logo") || alt.contains("avatar") || alt.contains("icon")) continue
                 if (langFromImg(img) != null && img.attr("width").toIntOrNull()?.let { it < 60 } != false &&
-                    imageOf(img)?.let { Regex("flag|drapeau|/lang|vf\\.|vostfr\\.").containsMatchIn(it.lowercase()) } == true
-                ) continue // drapeau, pas une affiche
+                    imageOf(img)?.let { Regex(if (img.hasAttr("width")) "flag|drapeau|/lang|vf\\.|vostfr\\." else "flag|drapeau|/lang|/(vf|vostfr)\\.").containsMatchIn(it.lowercase()) } == true
+                ) continue // drapeau, pas une affiche (« /images/…-vostfr.jpg » sans taille = affiche d'un animé)
             }
             var root: Element? = img
             var link: Element? = img.closest(Q("a[href]"))
@@ -286,25 +286,47 @@ object SiteParser {
         return homeMenus(doc, url, sections)
     }
 
-    /** Résultats de recherche : la section qui correspond le mieux à la requête (pas le carrousel). */
+    /** Mots trop courants : présents dans presque toutes les suggestions, ils ne disent rien du film cherché. */
+    private val STOP_WORDS = setOf("le", "la", "les", "un", "une", "des", "du", "de", "et", "en", "au", "aux", "the", "of", "and", "to", "in")
+
+    /**
+     * Résultats donnés par le site lui-même (moteur DLE), sans les suggestions ni la colonne de côté.
+     * null = page non reconnue → on devine d'après les titres.
+     */
+    private fun siteResults(doc: Document, url: String): List<MediaItem>? {
+        val info = clean(doc.select(Q(".berrors")).text())
+        val form = doc.selectFirst(Q("form#fullsearch"))
+        val zone = if (form != null) form.parent() else doc.getElementById("dle-content")
+        val found = if (zone == null) emptyList() else collectCards(doc, url)
+            .filter { c -> c.root.parents().let { p -> zone in p && (form == null || form !in p) } }
+            .map { it.item }.distinctBy { it.url }
+        return when {
+            Regex("(?i)trouv[ée]\\s+\\d+").containsMatchIn(info) -> found.ifEmpty { null }
+            Regex("(?i)aucun r[ée]sultat|recherche est suspendue").containsMatchIn(info) -> emptyList()
+            else -> null
+        }
+    }
+
+    /** Résultats de recherche : ceux annoncés par le site, sinon la section qui correspond le mieux (pas le carrousel). */
     fun parseSearch(html: String, url: String, query: String): PageData {
         val doc = parse(html, url)
-        val sections = sectionsOf(doc, url, minItems = 1)
         fun norm(x: String) = java.text.Normalizer.normalize(x.lowercase(), java.text.Normalizer.Form.NFD)
             .replace(Regex("""\p{M}+"""), "").replace(Regex("[^a-z0-9 ]"), " ")
-        val tokens = norm(query).split(" ").filter { it.length >= 2 }
-        fun score(s: Section) = s.items.count { item -> tokens.any { norm(item.title + " " + (item.subtitle ?: "")).contains(it) } }
-        val best = sections.maxByOrNull { score(it) * 1000 + (if (Regex("(?i)recherche|r[ée]sultat").containsMatchIn(it.title)) 500 else 0) }
-        val items = when {
-            best == null -> emptyList()
-            score(best) > 0 || Regex("(?i)recherche|r[ée]sultat").containsMatchIn(best.title) -> {
-                // les titres qui correspondent à la recherche d'abord
-                val (hit, rest) = best.items.partition { item -> tokens.any { norm(item.title + " " + (item.subtitle ?: "")).contains(it) } }
-                hit + rest
-            }
-            else -> emptyList()
+        val words = norm(query).split(" ").filter { it.length >= 2 }
+        val tokens = words.filter { it !in STOP_WORDS }.ifEmpty { words }
+        /** Nombre de mots de la recherche présents dans le titre. */
+        fun hits(item: MediaItem): Int = norm(item.title + " " + (item.subtitle ?: "")).let { t -> tokens.count { t.contains(it) } }
+        val title = clean(doc.selectFirst(Q("h1"))?.text()).ifEmpty { null }
+        siteResults(doc, url)?.let { r -> return PageData(title, r, null) }   // ordre du site (« the godfather » → Le Parrain d'abord)
+
+        val sections = sectionsOf(doc, url, minItems = 1)
+        val isResults = Regex("(?i)recherche|r[ée]sultat")
+        val best = sections.maxByOrNull { s ->
+            (s.items.maxOfOrNull(::hits) ?: 0) * 100_000 + s.items.count { hits(it) > 0 } * 1000 + (if (isResults.containsMatchIn(s.title)) 500 else 0)
         }
-        return PageData(clean(doc.selectFirst(Q("h1"))?.text()).ifEmpty { null }, items, null)
+        val items = if (best != null && (best.items.any { hits(it) > 0 } || isResults.containsMatchIn(best.title)))
+            best.items.sortedByDescending(::hits) else emptyList()
+        return PageData(title, items, null)
     }
 
     private fun sectionsOf(doc: Document, url: String, minItems: Int = 3): List<Section> {

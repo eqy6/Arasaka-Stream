@@ -4,10 +4,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -33,6 +31,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tvstream.app.data.Profiles
@@ -46,6 +46,8 @@ import kotlinx.coroutines.launch
 val TV_TOPBAR_H = 76.dp
 
 private val TABS = listOf("Accueil", "Recherche", "Films", "Séries", "Animés", "Genres", "Ma liste", "Réglages")
+/** Ordre à l'écran : la recherche juste à gauche de l'accueil (▲ puis ◀). */
+private val ORDER = listOf(1, 0, 2, 3, 4, 5, 6, 7)
 
 /** Onglet correspondant à l'écran (ou -1 : fiche, page de genre… → pas de barre). */
 fun tvTabOf(nav: Navigator): Int {
@@ -66,14 +68,13 @@ fun tvTabOf(nav: Navigator): Int {
 
 /**
  * Barre du haut de la TV : logo, onglets (OK pour ouvrir), profil à droite.
- * Reprend l'interface de la version PS4 : pastille blanche sur l'onglet actif quand la barre a le focus.
+ * Pastille ivoire sur l'onglet actif, couleur de l'affiche sur l'onglet qui a le focus.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, content: FocusRequester? = null) {
+fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, content: () -> FocusRequester, selectedFr: FocusRequester = remember { FocusRequester() }) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    val selectedFr = remember { FocusRequester() }
     @Suppress("UNUSED_VARIABLE") val v = Profiles.version
 
     fun open(i: Int) {
@@ -116,56 +117,56 @@ fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, conte
         }
     }
 
-    Row(
+    Box(
         modifier.fillMaxWidth().height(TV_TOPBAR_H)
-            .background(Brush.verticalGradient(0f to TvColors.Bg.copy(alpha = 0.96f), 0.7f to TvColors.Bg.copy(alpha = 0.75f), 1f to Color.Transparent))
+            .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent))
             .padding(horizontal = 40.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        ArasakaWordmark(Modifier.height(20.dp).width(124.dp))
-        Spacer(Modifier.width(18.dp))
+        ArasakaWordmark(Modifier.align(Alignment.CenterStart).height(20.dp).width(124.dp))
         // en arrivant dans la barre (flèche haut), le focus revient sur l'onglet actif
-        Row(Modifier.weight(1f)
+        Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.5f)).padding(3.dp)
             .focusProperties { @Suppress("DEPRECATION") enter = { selectedFr } }   // toujours l'onglet actif en entrant
-            .focusGroup(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            TABS.forEachIndexed { i, label ->
+            .focusGroup(), verticalAlignment = Alignment.CenterVertically) {
+            ORDER.forEach { i ->
                 var focused by remember { mutableStateOf(false) }
                 val on = i == selected
+                val accent = com.tvstream.app.ui.theme.Ambient.tint.accent
                 val bg by animateColorAsState(
-                    when { focused -> Color.White; on -> Color.White.copy(alpha = 0.14f); else -> Color.Transparent }, label = "tabBg")
+                    when { focused -> accent; on -> TvColors.Ivory; else -> Color.Transparent }, label = "tabBg")
+                val fg = if (focused || on) TvColors.Ink else TvColors.Text
                 Box(
                     Modifier.clip(RoundedCornerShape(50))
                         .then(if (on) Modifier.focusRequester(selectedFr) else Modifier)
-                        .focusProperties { if (content != null) down = content }
+                        .focusProperties { down = content() }
                         .onFocusChanged {
                             focused = it.isFocused
                             if (it.isFocused) prefetchTab(i)
                         }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { open(i) }
+                        .semantics { contentDescription = TABS[i] }
                         .background(bg)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .height(34.dp).padding(horizontal = if (i == 1 || i == 7) 10.dp else 13.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(label, style = MaterialTheme.typography.titleMedium.copy(fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)),
-                        maxLines = 1, softWrap = false,
-                        fontWeight = if (on || focused) FontWeight.Bold else FontWeight.Medium,
-                        color = when { focused -> Color.Black; on -> Color.White; else -> TvColors.TextDim })
+                    when (i) {
+                        1 -> LineIcon(Ico.SEARCH, fg, 18.dp)
+                        7 -> LineIcon(Ico.SETTINGS, fg, 18.dp)
+                        else -> Text(TABS[i], style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false,
+                            fontWeight = FontWeight.SemiBold, color = fg)
+                    }
                 }
             }
         }
         // profil (OK : changer de profil)
         var pf by remember { mutableStateOf(false) }
-        Row(
-            Modifier.clip(RoundedCornerShape(14.dp))
-                .focusProperties { if (content != null) down = content }
+        Box(
+            Modifier.align(Alignment.CenterEnd).clip(RoundedCornerShape(50))
+                .focusProperties { down = content() }
                 .onFocusChanged { pf = it.isFocused }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { nav.resetTo(Screen.Profiles) }
-                .background(if (pf) Color.White else Color.Transparent)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(Profiles.current?.name ?: "Profil", style = MaterialTheme.typography.bodyMedium, color = if (pf) Color.Black else TvColors.TextDim)
-            Spacer(Modifier.width(10.dp))
-            Avatar(Profiles.current?.avatar ?: 0, 32.dp, Modifier.clip(RoundedCornerShape(9.dp)))
-        }
+                .semantics { contentDescription = "Changer de profil" }
+                .background(if (pf) com.tvstream.app.ui.theme.Ambient.tint.accent else Color.Transparent)
+                .padding(3.dp),
+        ) { Avatar(Profiles.current?.avatar ?: 0, 34.dp, Modifier.clip(RoundedCornerShape(50))) }
     }
 }

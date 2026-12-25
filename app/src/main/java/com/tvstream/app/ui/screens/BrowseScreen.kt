@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -88,10 +89,20 @@ fun BrowseScreen(entry: Entry, screen: Screen.Browse) {
         st.items.isEmpty() -> ErrorView("Aucun élément trouvé sur cette page.", listOf(
             "Ouvrir en mode web" to { PlayerActivity.start(ctx, screen.url, null, PlayerActivity.MODE_WEB) },
         ))
-        else -> MediaGrid(entry, screen.title, st.items, rememberLazyGridState(),
+        else -> {
+            val grid = rememberLazyGridState()
+            // téléphone : rien ne prend le focus en faisant défiler, c'est la position à l'écran qui charge la suite
+            LaunchedEffect(grid) {
+                snapshotFlow {
+                    val last = grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    st.next?.takeIf { !st.loading && last >= st.items.size - 12 }
+                }.collect { n -> if (n != null) st.load(scope, n) }
+            }
+            MediaGrid(entry, screen.title, st.items, grid,
             subtitle = if (com.tvstream.app.ui.LocalIsTv.current) "${st.items.size} titres" else null) { index ->
             val n = st.next
             if (n != null && index >= st.items.size - 12) st.load(scope, n)
+        }
         }
     }
 }
@@ -104,7 +115,6 @@ fun MediaGrid(
     gridState: LazyGridState,
     header: (@Composable () -> Unit)? = null,
     focusFirst: Boolean = true,
-    icon: String? = title?.let { com.tvstream.app.ui.components.iconForTitle(it) },
     subtitle: String? = if (items.isNotEmpty()) "${items.size} titres" else null,
     onItemFocused: (Int) -> Unit = {},
 ) {
@@ -126,7 +136,7 @@ fun MediaGrid(
         if (title != null || header != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    title?.let { com.tvstream.app.ui.components.PageHeader(it, icon, subtitle) }
+                    title?.let { com.tvstream.app.ui.components.PageHeader(it, subtitle) }
                     header?.invoke()
                 }
             }

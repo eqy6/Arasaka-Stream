@@ -5,6 +5,10 @@ val localProps = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
+// SDK Discord (présence) : présent seulement sur le PC qui l'a téléchargé ; sans lui, l'app se compile sans la présence
+val discordAar = file("libs/discord_partner_sdk.aar")
+val hasDiscord = discordAar.exists()
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -20,12 +24,20 @@ android {
         applicationId = "com.tvstream.app"
         minSdk = 28          // Android 9 : box opérateurs + Google TV
         targetSdk = 34
-        versionCode = 14
-        versionName = "1.5.4"
+        versionCode = 21
+        versionName = "2.2.1"
         // dépôt GitHub (public) dont les releases servent aux mises à jour automatiques
         buildConfigField("String", "UPDATE_REPO", "\"eqy6/Arasaka-Stream\"")
         // jeton TMDB (affiches, images, distribution) : dans local.properties, vide si absent
         buildConfigField("String", "TMDB_TOKEN", "\"${localProps.getProperty("tmdb.token", "")}\"")
+        // présence Discord : identifiant (public) de l'application Arasaka sur le portail développeur
+        buildConfigField("boolean", "DISCORD", "$hasDiscord")
+        buildConfigField("String", "DISCORD_APP_ID", "\"1583523919099465760\"")
+        if (hasDiscord) {
+            externalNativeBuild { cmake { cppFlags += "-std=c++20"; arguments += "-DANDROID_STL=c++_shared" } }
+            // box/TV ARM + émulateur x86_64 (le x86 32 bits n'existe plus sur les appareils visés)
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        }
     }
 
     // Deux APK : TV (télécommande, menu à gauche) et téléphone (tactile, barre en bas)
@@ -67,7 +79,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    if (hasDiscord) externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
+    }
     buildFeatures {
+        prefab = hasDiscord
         compose = true
         buildConfig = true
         resValues = true
@@ -86,5 +102,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.jsoup)
     implementation(libs.coil.compose)
+    if (hasDiscord) implementation(files(discordAar))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

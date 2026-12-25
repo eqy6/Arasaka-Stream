@@ -11,6 +11,7 @@ class App : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        com.tvstream.app.discord.DiscordPresence.init(this)
         val profPrefs = getSharedPreferences("tvstream_profiles", MODE_PRIVATE)
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         com.tvstream.app.data.Profiles.init(object : com.tvstream.app.data.Profiles.Store {

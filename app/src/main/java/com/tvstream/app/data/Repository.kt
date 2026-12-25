@@ -80,6 +80,10 @@ object Repository {
 
     private suspend fun pageUnlocked(url: String): PageData = kotlinx.coroutines.coroutineScope {
         (cache.get("page|$url") as? PageData)?.let { return@coroutineScope it }
+        if (AnimeSama.isSite(url)) return@coroutineScope withContext(Dispatchers.IO) {
+            val (final, html) = Http.get(url, Prefs.animeBaseUrl)
+            AnimeSama.parseList(html, final)
+        }.also { cache.put("page|$url", it) }
         val t0 = android.os.SystemClock.elapsedRealtime()
         // la page et l'accueil du site (titres des rangées communes à ignorer) en parallèle ;
         // l'accueil vient du cache dans la plupart des cas et y reste pour les pages suivantes
@@ -110,17 +114,25 @@ object Repository {
     fun prewarmSearch() {
         if (Prefs.searchTemplate != Prefs.FORM_SEARCH) return
         WebSearch.prewarm(Prefs.baseUrl)
-        WebSearch.prewarm(Prefs.animeBaseUrl)
+        if (!AnimeSama.isSite(Prefs.animeBaseUrl)) WebSearch.prewarm(Prefs.animeBaseUrl)
     }
 
     fun isAnime(url: String): Boolean = runCatching {
         val a = java.net.URI(Prefs.animeBaseUrl).host?.removePrefix("www."); val h = java.net.URI(url).host?.removePrefix("www.")
         a != null && h != null && (h == a || h.endsWith(".$a"))
-    }.getOrDefault(false)
+    }.getOrDefault(false) || AnimeSama.isSite(url)
 
     suspend fun animeHome(): HomeData {
         val base = Prefs.animeBaseUrl
         return cached("home|$base") {
+            if (AnimeSama.isSite(base)) {
+                // les genres sont sur la page du catalogue (facultatifs)
+                val genres = java.util.concurrent.CompletableFuture.supplyAsync { runCatching { Http.get(base + "catalogue/", base).second }.getOrNull() }
+                val (final, html) = Http.get(base)
+                return@cached AnimeSama.parseHome(html, final, genres.get()).also {
+                    if (it.sections.isEmpty()) throw Exception("Aucun animé reconnu sur $final. Vérifie l'adresse du site des animés dans les Paramètres.")
+                }
+            }
             val (final, html) = Http.get(base)
             SiteParser.parseHome(html, final).also {
                 if (it.sections.isEmpty()) throw Exception("Aucun animé reconnu sur $final. Vérifie l'adresse du site des animés dans les Paramètres.")
@@ -155,6 +167,10 @@ object Repository {
 
     private suspend fun searchOn(siteBase: String, query: String): PageData {
         val base = siteBase.ifEmpty { requireBase() }
+        if (AnimeSama.isSite(base)) return withContext(Dispatchers.IO) {
+            val (final, html) = Http.get(AnimeSama.searchUrl(base, query), base)
+            AnimeSama.parseList(html, final)
+        }
         val tpl = Prefs.searchTemplate
         if (tpl == Prefs.FORM_SEARCH) {
             val (final, html) = WebSearch.search(base, query.trim())
@@ -193,6 +209,7 @@ object Repository {
     }
 
     suspend fun detail(url: String): Detail {
+        if (AnimeSama.isSite(url)) return cached("detail|$url") { AnimeSama.detail(url) { Http.get(it, Prefs.animeBaseUrl) } }
         val d = cached("detail|$url") {
             val (final, html) = Http.get(url, Prefs.baseUrl)
             SiteParser.parseDetail(html, final)

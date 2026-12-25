@@ -50,9 +50,9 @@ fun AnimeScreen(entry: Entry) {
 private fun AnimeContent(entry: Entry, home: HomeData) {
     val nav = LocalNav.current
     val base = Prefs.animeBaseUrl
-    val shortcuts = listOf(
-        "Animés VOSTFR" to base + "animes-vostfr/",
+    val shortcuts = if (com.tvstream.app.data.AnimeSama.isSite(base)) com.tvstream.app.data.AnimeSama.shortcuts(base) else listOf(
         "Animés VF" to base + "animes-vf/",
+        "Animés VOSTFR" to base + "animes-vostfr/",
         "Films animés" to base + "films-vf-vostfr/",
         "Top animés" to base + "exclue/",
     )
@@ -62,35 +62,38 @@ private fun AnimeContent(entry: Entry, home: HomeData) {
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(),
         contentPadding = PaddingValues(bottom = 48.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)) {
         if (!tv) item(key = "head") {
-            // téléphone : en-tête centré + raccourcis qui passent à la ligne, centrés
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                com.tvstream.app.ui.components.PageHeader("Animés", "🐉", "VF, VOSTFR et films d'animation")
-                com.tvstream.app.ui.components.ButtonFlow(Modifier.padding(bottom = 18.dp), center = true) {
+            // téléphone : en-tête + raccourcis qui passent à la ligne
+            Column(Modifier.padding(horizontal = com.tvstream.app.ui.LocalDims.current.pad)) {
+                com.tvstream.app.ui.components.PageHeader("Animés", "VF, VOSTFR et films d'animation")
+                com.tvstream.app.ui.components.ButtonFlow(Modifier.padding(bottom = 18.dp)) {
                     shortcuts.forEach { (label, url) ->
                         Chip(label, { nav.push(Screen.Browse(label, url)) }, padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp))
                     }
                     if (home.genres.isNotEmpty())
-                        Chip("🎭 Genres", { nav.push(Screen.Genres(home.genres)) }, padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp))
+                        Chip("Genres", { nav.push(Screen.Genres(home.genres)) }, padding = PaddingValues(horizontal = 16.dp, vertical = 9.dp))
                 }
             }
         } else item(key = "head") {
-            Column(Modifier.padding(start = com.tvstream.app.ui.LocalDims.current.pad, top = 28.dp)) {
-                Text("Animés", style = MaterialTheme.typography.headlineLarge, color = TvColors.Text)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 24.dp, horizontal = 4.dp)) {
+            val pad = com.tvstream.app.ui.LocalDims.current.pad
+            val rowState = rememberLazyListState()
+            val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { it.startsWith("a|") }
+            Column(Modifier.padding(top = 28.dp)) {
+                com.tvstream.app.ui.components.PageHeader("Animés", modifier = Modifier.padding(horizontal = pad))
+                LazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 20.dp, horizontal = pad)) {
                     itemsIndexed(shortcuts) { i, (label, url) ->
                         val key = "a|sc|$i"
-                        Chip(label, { nav.push(Screen.Browse(label, url)) }, onFocused = { entry.focusKey = key; com.tvstream.app.data.Repository.prefetchPage(url) },
-                            requestInitialFocus = entry.focusKey == key || (entry.focusKey == null && i == 0))
+                        Chip(label, { nav.push(Screen.Browse(label, url)) }, onFocused = { entry.focusKey = key; row.focused(key); com.tvstream.app.data.Repository.prefetchPage(url) },
+                            focusRequester = row.at(key, i), requestInitialFocus = entry.focusKey == key || (entry.focusKey == null && i == 0))
                     }
                     if (home.genres.isNotEmpty()) item {
-                        Chip("Genres animés", { nav.push(Screen.Genres(home.genres)) }, onFocused = { entry.focusKey = "a|genres" },
+                        Chip("Genres animés", { nav.push(Screen.Genres(home.genres)) }, focusRequester = row.at("a|genres", shortcuts.size), onFocused = { entry.focusKey = "a|genres"; row.focused("a|genres") },
                             requestInitialFocus = entry.focusKey == "a|genres")
                     }
                 }
             }
         }
         itemsIndexed(home.sections, key = { i, s -> "asec$i|${s.title}" }) { si, section ->
-            SectionRow(entry, si, section, keyPrefix = "a")
+            SectionRow(entry, si, section, keyPrefix = "a", mosaic = si % 2 == 0)
         }
     }
 }

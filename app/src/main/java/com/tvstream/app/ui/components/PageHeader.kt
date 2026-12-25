@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,55 +33,32 @@ import androidx.compose.ui.unit.sp
 import com.tvstream.app.ui.LocalIsTv
 import com.tvstream.app.ui.theme.TvColors
 
-/** Halo rouge diffus en haut de l'écran (téléphone), derrière l'en-tête des onglets. */
+/** Halo diffus (couleur de la dernière affiche) en haut de l'écran (téléphone), derrière l'en-tête des onglets. */
 @Composable
 fun TopGlow(modifier: Modifier = Modifier) {
     if (LocalIsTv.current) return
+    val wide = com.tvstream.app.ui.LocalWide.current
+    val halo = com.tvstream.app.ui.theme.Ambient.tint.mid
     Box(
-        modifier.fillMaxWidth().height(360.dp).drawBehind {
+        // tablette à l'horizontale : toute la hauteur, sinon le halo (plus large) s'arrête net au milieu de l'écran
+        modifier.fillMaxWidth().then(if (wide) Modifier.fillMaxHeight() else Modifier.height(360.dp)).drawBehind {
             drawRect(Brush.radialGradient(
-                0f to TvColors.Accent.copy(alpha = 0.30f), 0.45f to TvColors.Accent.copy(alpha = 0.10f), 1f to Color.Transparent,
-                center = Offset(size.width * 0.5f, -size.height * 0.15f), radius = size.width * 0.95f,
-            ))
-            drawRect(Brush.radialGradient(
-                0f to Color(0x225B6CFF), 1f to Color.Transparent,
-                center = Offset(size.width * 0.95f, size.height * 0.1f), radius = size.width * 0.6f,
+                0f to halo, 0.45f to halo.copy(alpha = 0.35f), 1f to Color.Transparent,
+                center = Offset(size.width * 0.5f, -size.height * 0.15f), radius = size.width * if (wide) 0.6f else 0.95f,
             ))
         }
     )
 }
 
-/**
- * En-tête d'onglet. Téléphone : pastille d'icône en verre, grand titre centré, sous-titre.
- * TV : simple titre à gauche (comme avant).
- */
+/** En-tête d'onglet : grand titre à gauche, sous-titre en dessous. */
 @Composable
-fun PageHeader(title: String, icon: String? = null, subtitle: String? = null, modifier: Modifier = Modifier) {
-    if (LocalIsTv.current) {
-        // TV (style PS4) : grand titre en gras + nombre de titres en dessous
-        Column(modifier) {
-            Text(title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = TvColors.Text)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.titleMedium, color = TvColors.TextDim, modifier = Modifier.padding(top = 4.dp))
-        }
-        return
-    }
-    // l'app passe sous la barre d'état (halo jusqu'en haut) : le titre reste sous l'heure / la batterie
-    Column(modifier.fillMaxWidth().statusBarsPadding().padding(top = 18.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (icon != null) {
-            Box(
-                Modifier.size(58.dp).clip(RoundedCornerShape(20.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0FFFFFFF))))
-                    .border(1.dp, Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x14FFFFFF))), RoundedCornerShape(20.dp)),
-                contentAlignment = Alignment.Center,
-            ) { Text(icon, fontSize = 28.sp, color = Color.White) }
-            Box(Modifier.height(12.dp))
-        }
-        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = TvColors.Text,
-            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (subtitle != null) {
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp))
-        }
+fun PageHeader(title: String, subtitle: String? = null, modifier: Modifier = Modifier) {
+    val tv = LocalIsTv.current
+    // téléphone : l'app passe sous la barre d'état, le titre reste sous l'heure / la batterie
+    Column(if (tv) modifier else modifier.fillMaxWidth().statusBarsPadding().padding(top = 16.dp, bottom = 12.dp)) {
+        Text(title, fontSize = if (tv) 34.sp else 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.ExtraBold, color = TvColors.Text,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.Text.copy(alpha = 0.7f), modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -94,19 +72,4 @@ fun ButtonFlow(modifier: Modifier = Modifier, center: Boolean = false, content: 
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
-}
-
-/** Icône d'un écran de liste selon son titre. */
-fun iconForTitle(title: String): String {
-    val t = title.lowercase()
-    return when {
-        "anim" in t -> "🐉"
-        "série" in t || "serie" in t -> "📺"
-        "film" in t -> "🎬"
-        "liste" in t -> "★"
-        "recherche" in t -> "🔍"
-        "épisode" in t || "episode" in t -> "🆕"
-        "saison" in t -> "📦"
-        else -> "🎭"
-    }
 }

@@ -196,6 +196,28 @@ object Tmdb {
         }?.also { infos[key] = it }
     }
 
+    data class EpisodeArt(val title: String?, val still: String?)
+    private val seasons = ConcurrentHashMap<String, Map<Int, EpisodeArt>>()
+
+    /** Titre et image de chaque épisode d'une saison (vide si TMDB ne l'a pas). */
+    suspend fun episodes(info: Info, season: Int): Map<Int, EpisodeArt> {
+        if (!enabled || !info.tv) return emptyMap()
+        val key = "${info.id}/$season"
+        seasons[key]?.let { return it }
+        return gate.withPermit {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val arr = get("/tv/${info.id}/season/$season?language=fr-FR").optJSONArray("episodes") ?: JSONArray()
+                    (0 until arr.length()).associate { i ->
+                        val e = arr.getJSONObject(i)
+                        fun str(k: String) = e.optString(k).takeIf { it.isNotBlank() && it != "null" }
+                        e.optInt("episode_number") to EpisodeArt(str("name")?.takeIf { !it.matches(Regex("(?i)[ée]pisode \\d+")) }, img(str("still_path"), "w300"))
+                    }
+                }.getOrNull()
+            }
+        }?.also { seasons[key] = it } ?: emptyMap()
+    }
+
     /** Affiche d'un titre : celle de la saison si elle existe (chaque saison a la sienne), sinon celle du titre. */
     private fun posterOf(info: Info, season: Int?): String? =
         (season?.let { info.seasonPosters[it] } ?: info.poster)?.replace("/w500/", "/w342/")
@@ -240,6 +262,38 @@ object Tmdb {
         // réseau absent : rien n'est gardé, on réessaiera
         if (p != null || sp.get("m|$key") == "-") sp.put("p|${item.url}", p ?: "-")
         return p
+    }
+
+    /**
+     * Titre et affiche d'une lecture lancée sans passer par la fiche (« Reprendre », Caster) : la correspondance
+     * gardée sur l'appareil, sinon une recherche. L'affiche est celle de la saison regardée quand elle existe.
+     */
+    suspend fun forWatch(m: WatchMeta): Pair<Info, String?>? {
+        if (!enabled) return null
+        val inf = byUrl[m.pageUrl] ?: run {
+            val id = readMatch("d|${m.pageUrl}") ?: readMatch("c|${m.pageUrl}")
+                ?: matchCached("w|${m.pageUrl}", m.title, yearIn(m.title, m.pageUrl), tvFromUrl(m.pageUrl) ?: if (m.series) null else false, m.pageUrl)
+                // « One Piece - Films », « … - Saga 3 » : le nom de l'œuvre seul
+                ?: m.title.substringBeforeLast(" - ", "").takeIf { it.isNotBlank() }?.let { matchCached("w2|${m.pageUrl}", it, null, if (m.series) true else null) }
+            id?.let { info(it.first, it.second) }
+        } ?: return null
+        return inf to (sp.get("p|${m.pageUrl}")?.takeIf { it.startsWith("https://") } ?: posterOf(inf, seasonIn(m.title, m.pageUrl)))
+    }
+
+    /** Image large déjà connue (« » = aucune), null = pas encore cherchée. */
+    fun cachedBackdrop(url: String): String? = if (!enabled) "" else sp.get("b|$url")?.let { if (it == "-") "" else it }
+
+    /** Image large TMDB d'une carte de liste, sans ouvrir la fiche du site. */
+    suspend fun backdrop(item: MediaItem): String? {
+        if (!enabled) return null
+        sp.get("b|${item.url}")?.let { return it.takeIf { b -> b != "-" } }
+        val tv = tvFromUrl(item.url)
+            ?: if (seasonIn(item.title, item.subtitle, item.url) != null || item.subtitle?.contains(Regex("(?i)[ée]pisode")) == true) true else null
+        val key = "c|${item.url}"
+        val inf = matchCached(key, item.title, yearIn(item.title, item.url), tv, item.url)?.let { info(it.first, it.second) }
+        val b = inf?.backdrop?.replace("/w1280/", "/w780/")
+        if (inf != null || sp.get("m|$key") == "-") sp.put("b|${item.url}", b ?: "-")
+        return b
     }
 
     // ------------------------------------------------------------ lecteur Vidora (4K, VO + sous-titres)

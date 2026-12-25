@@ -73,7 +73,8 @@ fun UpdateDialog() {
             try {
                 val apk = Updater.download(ctx, rel) { UpdateState.progress = it }
                 UpdateState.progress = null
-                Updater.install(ctx, apk)
+                if (Updater.isRealUpdate(ctx, apk)) Updater.install(ctx, apk)
+                else UpdateState.error = "Le fichier publié contient encore la version ${BuildConfig.VERSION_NAME} : rien à installer."
             } catch (e: Exception) {
                 UpdateState.progress = null
                 UpdateState.error = e.message ?: "Téléchargement impossible"
@@ -81,7 +82,12 @@ fun UpdateDialog() {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)), contentAlignment = Alignment.Center) {
+    // vraie fenêtre : ni les clics ni la télécommande n'atteignent la page derrière
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { if (UpdateState.progress == null) UpdateState.dismissed = true },
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
+    ) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
         Column(
             Modifier.widthIn(max = 620.dp).fillMaxWidth(0.9f).clip(RoundedCornerShape(22.dp))
                 .background(TvColors.Surface).padding(28.dp)
@@ -113,6 +119,7 @@ fun UpdateDialog() {
                 }
             }
         }
+    }
     }
 }
 

@@ -3,6 +3,13 @@
   if (window.__tvInjected) return;
   window.__tvInjected = true;
 
+  // Page du lecteur (iframe posée directement dans la page principale) : son adresse réelle, redirections comprises,
+  // est donnée à l'app avant le chargement des scripts, sinon le blocage strict les refusait.
+  try {
+    if (window.top !== window && window.parent === window.top && location.hostname && window.TvBridge && window.TvBridge.onFrameHost)
+      window.TvBridge.onFrameHost(location.hostname);
+  } catch (e) {}
+
   // Lecteur Fluxora (moteur Zenix) : son gate n'ouvre la vidéo qu'après une pub ouverte dans un nouvel onglet.
   // Sur sa page uniquement, on n'interdit pas window.open : la pub est chargée sans être vue (WebView cachée côté app),
   // ce qui débloque la lecture sans que l'utilisateur voie quoi que ce soit. Partout ailleurs : pas de pop-ups.
@@ -351,8 +358,24 @@
       reported = true;
       bridge('onVideo', true);
       try { bridge('onVideoHost', location.host, v.duration || 0); } catch (e) {}
-      try { v.setAttribute('playsinline', ''); if (v.paused && window.__tvAutoplay !== false) v.play(); } catch (e) {}
+      try { v.setAttribute('playsinline', ''); if (v.paused && (v.currentSrc || v.querySelector('source')) && window.__tvAutoplay !== false) v.play(); } catch (e) {}
     }
+  }
+
+  // Démarrage : le premier play() arrive souvent avant que le lecteur ait chargé sa source, et se perd (Vidmoly, Voe).
+  // On redemande jusqu'à ce que la vidéo avance ; plus jamais ensuite, pour respecter une pause.
+  var started = false, startTries = 0;
+  document.addEventListener('timeupdate', function (e) { if (e.target && e.target.tagName === 'VIDEO' && e.target.currentTime > 0.5) started = true; }, true);
+  function autoStart() {
+    if (started || !tvTheater || window.__tvAutoplay === false || startTries >= 20) return;
+    // « en lecture » sans rien de chargé (play() avant la source) : pas démarrée pour autant
+    var v = mainVideo(); if (!v || (!v.paused && v.readyState > 0)) return;
+    startTries++;
+    try {
+      var p = window.jwplayer && window.jwplayer();
+      if (p && p.getState && p.play) { if (p.getState() !== 'playing' && p.getState() !== 'buffering') p.play(); return; }
+    } catch (e) {}
+    try { var r = v.play(); if (r && r.catch) r.catch(function () {}); } catch (e) {}
   }
 
   // 5) Bouton plein écran des lecteurs : dans l'app la vidéo est déjà en plein écran (mode « théâtre »),
@@ -813,7 +836,7 @@
       if (/^not now$/i.test((b.textContent || '').trim()) && b.offsetWidth > 0) b.click();
     });
   }
-  function tick() { closeNotice(); if (IS_FLUX) fluxoraTick(); if (calm()) return; addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); bestQuality(); if (++ticks <= 60 && ticks % 4 === 0) checkDead(); }
+  function tick() { closeNotice(); if (IS_FLUX) fluxoraTick(); if (calm()) return; addCss(); cleanOverlays(); killFakeCaptchas(); reportVideo(); autoStart(); bestQuality(); if (++ticks <= 60 && ticks % 4 === 0) checkDead(); }
   document.addEventListener('DOMContentLoaded', tick);
   window.addEventListener('load', tick);
   var n = 0, iv = setInterval(function () { tick(); if (++n > 600) clearInterval(iv); }, 1000);

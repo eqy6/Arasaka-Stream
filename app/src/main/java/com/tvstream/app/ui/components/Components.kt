@@ -76,13 +76,15 @@ fun TvFocusable(
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) focusedScale else 1f, label = "focusScale")
     val fr = focusRequester ?: remember { FocusRequester() }
-    if (requestInitialFocus) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
+    // seulement à l'apparition de l'élément : sinon, dès que l'écran se redessinait, il reprenait le focus tout seul
+    val initial = remember { requestInitialFocus }
+    if (initial) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
     Box(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .then(if (focused) Modifier.shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
             .clip(shape)
-            .border(if (focused) 3.dp else 0.dp, if (focused) TvColors.Focus else Color.Transparent, shape)
+            .border(if (focused) 3.dp else 0.dp, if (focused) com.tvstream.app.ui.theme.Ambient.tint.accent else Color.Transparent, shape)
             .focusRequester(fr)
             .onFocusChanged {
                 focused = it.isFocused
@@ -140,7 +142,7 @@ fun Badge(text: String) {
     val bg = when (text.uppercase()) {
         "VF", "FRENCH", "VFF", "VFQ" -> TvColors.Vf
         "VOSTFR", "VOST" -> TvColors.Vostfr
-        else -> TvColors.Accent
+        else -> Color(0xB3000000)
     }
     Text(
         text, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false,
@@ -166,9 +168,10 @@ fun PosterCard(
         return
     }
     val poster = rememberPoster(item)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(modifier.width(width)) {
         TvFocusable(onClick, Modifier.width(width).height(width * 1.5f), focusRequester = focusRequester,
-            requestInitialFocus = requestInitialFocus, onFocused = onFocused) {
+            requestInitialFocus = requestInitialFocus, onFocused = { onFocused(); com.tvstream.app.ui.theme.Ambient.follow(ctx, poster) }) {
             AsyncImage(poster, item.title, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
             Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -291,11 +294,13 @@ fun ResumeCard(
     requestInitialFocus: Boolean = false,
     onFocused: () -> Unit = {},
 ) {
-    val cw = com.tvstream.app.ui.LocalDims.current.cardW
+    val cw = if (com.tvstream.app.ui.LocalIsTv.current) 208.dp else 248.dp
+    val image = rememberWide(item)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.width(cw)) {
-        TvFocusable(onClick, Modifier.width(cw).height(cw * 1.5f), focusRequester = focusRequester,
-            requestInitialFocus = requestInitialFocus, onFocused = onFocused, onLongClick = onRemove) {
-            AsyncImage(rememberPoster(item), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
+        TvFocusable(onClick, Modifier.width(cw).height(cw * 0.5625f), RoundedCornerShape(14.dp), 1.05f, focusRequester = focusRequester,
+            requestInitialFocus = requestInitialFocus, onFocused = { onFocused(); com.tvstream.app.ui.theme.Ambient.follow(ctx, image) }, onLongClick = onRemove) {
+            AsyncImage(image, item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))
             // zone de 44 dp, facile à toucher, autour d'une petite croix
             if (!com.tvstream.app.ui.LocalIsTv.current) Box(Modifier.align(Alignment.TopEnd).size(44.dp).clickable(onClickLabel = "Retirer de Reprendre", onClick = onRemove),
                 contentAlignment = Alignment.Center) {
@@ -303,13 +308,9 @@ fun ResumeCard(
                     Text("✕", style = MaterialTheme.typography.labelMedium, color = Color.White)
                 }
             }
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("▶", style = MaterialTheme.typography.headlineLarge, color = Color.White,
-                    modifier = Modifier.clip(RoundedCornerShape(30.dp)).background(Color(0x99000000)).padding(horizontal = 18.dp, vertical = 6.dp))
-            }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
                 Box(Modifier.fillMaxWidth().height(6.dp).background(Color(0x88000000)))
-                Box(Modifier.fillMaxWidth(progress.coerceIn(0.02f, 1f)).height(6.dp).background(TvColors.Accent))
+                Box(Modifier.fillMaxWidth(progress.coerceIn(0.02f, 1f)).height(6.dp).background(com.tvstream.app.ui.theme.Ambient.tint.accent))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -340,9 +341,9 @@ fun Chip(
             Modifier
                 .background(
                     when {
-                        selected -> TvColors.Accent
-                        focused -> Color.White
-                        else -> TvColors.SurfaceHi
+                        focused -> TvColors.Ivory
+                        selected -> com.tvstream.app.ui.theme.Ambient.tint.accent
+                        else -> Color.White.copy(alpha = 0.14f)
                     }
                 )
                 .then(if (fill) Modifier.fillMaxWidth() else Modifier)
@@ -355,7 +356,7 @@ fun Chip(
                 Spacer(Modifier.width(10.dp))
             }
             if (dot) {
-                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (selected) Color.White else TvColors.Accent))
+                Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(if (selected) TvColors.Ink else com.tvstream.app.ui.theme.Ambient.tint.accent))
                 Spacer(Modifier.width(8.dp))
             }
             // espaces / retours à la ligne du site (sinon le texte « remplit » le bouton et n'est plus centré)
@@ -363,7 +364,7 @@ fun Chip(
             Text(
                 clean, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 textAlign = if (fill) TextAlign.Center else null,
-                color = if (focused && !selected) Color.Black else Color.White
+                color = if (focused || selected) TvColors.Ink else TvColors.Text
             )
         }
     }
@@ -371,7 +372,7 @@ fun Chip(
 
 @Composable
 fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-    CircularProgressIndicator(color = TvColors.Accent)
+    CircularProgressIndicator(color = com.tvstream.app.ui.theme.Ambient.tint.accent)
 }
 
 @Composable

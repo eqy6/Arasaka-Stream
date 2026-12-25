@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(0xFF0E1014.toInt()),
         )
+        com.tvstream.app.discord.DiscordPresence.attach(this)
         setContent { TvTheme { AppRoot() } }
     }
 }
@@ -94,17 +96,20 @@ private fun AppRoot() {
 
     val isTv = remember { isTvDevice(ctx) }
     val contentFr = remember { androidx.compose.ui.focus.FocusRequester() }
+    val mainTarget = remember { MainTarget() }
+    val barFr = remember { androidx.compose.ui.focus.FocusRequester() }
     val tvTab = if (isTv) com.tvstream.app.ui.components.tvTabOf(nav) else -1
-    CompositionLocalProvider(LocalNav provides nav, LocalIsTv provides isTv, LocalDims provides if (isTv) TvDims else PhoneDims,
-        LocalTopInset provides if (tvTab >= 0) com.tvstream.app.ui.components.TV_TOPBAR_H else 0.dp) {
+    val wide = !isTv && isWide(androidx.compose.ui.platform.LocalConfiguration.current)     // change quand on tourne la tablette
+    CompositionLocalProvider(LocalNav provides nav, LocalIsTv provides isTv, LocalWide provides wide, LocalDims provides if (isTv) TvDims else if (wide) WideDims else PhoneDims,
+        LocalBarFocus provides barFr, LocalMainTarget provides mainTarget, LocalTopInset provides if (tvTab >= 0) com.tvstream.app.ui.components.TV_TOPBAR_H else 0.dp) {
         Box(Modifier.fillMaxSize().background(TvColors.Bg)
             // téléphone : rien sous la barre de navigation Android (boutons / geste)
             .then(if (isTv) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars))) {
             val entry = nav.current
-            // TV, onglets autres que l'accueil : halo rouge en haut (comme la PS4) et place pour la barre
+            // TV, onglets autres que l'accueil : halo de la couleur de la dernière affiche et place pour la barre
             val padTop = tvTab > 0
             if (padTop) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                0f to TvColors.Accent.copy(alpha = 0.13f), 0.45f to TvColors.Accent.copy(alpha = 0.02f), 1f to androidx.compose.ui.graphics.Color.Transparent)))
+                0f to com.tvstream.app.ui.theme.Ambient.tint.mid.copy(alpha = 0.7f), 0.5f to com.tvstream.app.ui.theme.Ambient.tint.mid.copy(alpha = 0.1f), 1f to androidx.compose.ui.graphics.Color.Transparent)))
             key(entry.id) {
               Box((if (padTop) Modifier.fillMaxSize().padding(top = com.tvstream.app.ui.components.TV_TOPBAR_H) else Modifier.fillMaxSize())
                   // TV : flèche bas depuis la barre d'onglets → retour dans la page, sur l'élément quitté
@@ -127,7 +132,8 @@ private fun AppRoot() {
               }
             }
             // TV : barre d'onglets en haut (style PS4) sur les écrans principaux
-            if (tvTab >= 0) com.tvstream.app.ui.components.TvTopBar(nav, tvTab, Modifier.align(androidx.compose.ui.Alignment.TopCenter), contentFr)
+            if (tvTab >= 0) com.tvstream.app.ui.components.TvTopBar(nav, tvTab, Modifier.align(androidx.compose.ui.Alignment.TopCenter),
+                { if (mainTarget.ready) mainTarget.fr else contentFr }, barFr)
             // Téléphone : barre de navigation « liquid glass » en bas, sur les écrans principaux
             if (!isTv) {
                 val tabScreens = listOf(Screen.Home, Screen.Search, Screen.Animes, Screen.WatchList, Screen.Settings)
@@ -135,11 +141,11 @@ private fun AppRoot() {
                 if (sel >= 0) {
                     com.tvstream.app.ui.components.GlassNavBar(
                         tabs = listOf(
-                            com.tvstream.app.ui.components.NavTab("Accueil", "🏠"),
-                            com.tvstream.app.ui.components.NavTab("Recherche", "🔍"),
-                            com.tvstream.app.ui.components.NavTab("Animés", "🐉"),
-                            com.tvstream.app.ui.components.NavTab("Ma liste", "★"),
-                            com.tvstream.app.ui.components.NavTab("Réglages", "⚙"),
+                            com.tvstream.app.ui.components.NavTab("Accueil", com.tvstream.app.ui.components.Ico.HOME),
+                            com.tvstream.app.ui.components.NavTab("Recherche", com.tvstream.app.ui.components.Ico.SEARCH),
+                            com.tvstream.app.ui.components.NavTab("Animés", com.tvstream.app.ui.components.Ico.SPARK),
+                            com.tvstream.app.ui.components.NavTab("Ma liste", com.tvstream.app.ui.components.Ico.LIST),
+                            com.tvstream.app.ui.components.NavTab("Réglages", com.tvstream.app.ui.components.Ico.SETTINGS),
                         ),
                         selected = sel,
                         onSelect = { i ->
@@ -151,6 +157,7 @@ private fun AppRoot() {
                         modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .then(if (wide) Modifier.widthIn(max = 560.dp) else Modifier)
                     )
                 }
             }

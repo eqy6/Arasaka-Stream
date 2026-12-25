@@ -1,7 +1,7 @@
 # Arasaka
 
 Catalogue de films, séries et animés en français, pour **Android TV**, **téléphone Android** et **PS4** (homebrew).
-L'app lit les pages d'un site de streaming DLE (adresse détectée automatiquement) et de french-anime, et présente
+L'app lit les pages d'un site de streaming DLE (adresse détectée automatiquement) et d'Anime-Sama pour les animés, et présente
 le contenu dans une interface pensée pour la télécommande ou la manette.
 
 > Projet personnel. L'app n'héberge ni ne fournit aucun contenu : elle affiche des pages publiques et ouvre leurs
@@ -11,7 +11,9 @@ le contenu dans une interface pensée pour la télécommande ou la manette.
 
 - Profils (« Qui regarde ? »), avatars, langue par défaut VF / VOSTFR.
 - Accueil avec bandeau « À la une », rangées, Reprendre, Ma liste, épisodes vus.
-- Films, séries, animés, genres, recherche sur les deux sites.
+- Films, séries, animés, genres, recherche sur les deux sites, films vus.
+- Présence Discord (facultative) : titre, épisode et affiche. Le SDK Discord n'est pas dans le dépôt : sans
+  `app/libs/discord_partner_sdk.aar`, l'app se compile sans la présence.
 - Fiches : synopsis, infos, lecteurs, saisons, épisodes par langue.
 - Adresse du site détectée automatiquement au lancement (le domaine change souvent).
 - **Android** : lecteur intégré (WebView) avec bloqueur de pubs et de redirections.
