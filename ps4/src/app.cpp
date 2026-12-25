@@ -1,13 +1,18 @@
 // Boucle principale : fenêtre, manette/clavier, pile d'écrans, barre du haut, clavier virtuel, menus, toasts.
+#include "inapp.h"
 #include "screens.h"
+#include "site.h"
 #include "images.h"
 #include "net.h"
 #include "store.h"
+#include "tmdb.h"
 #include "util.h"
+#include "update.h"
 #include "webview.h"
 #include <SDL.h>
 #include <vector>
 #include <cmath>
+#include <cstring>
 #ifdef __PS4__
 #include <orbis/libkernel.h>
 #include <orbis/Sysmodule.h>
@@ -52,10 +57,9 @@ struct KeyboardDialog : Dialog {
     int keyW(int r, int c) const { (void)c; return r == 5 ? 214 : 98; }
     void draw() override {
         int w = 1180, h = 760, x = (gfx::W - w) / 2, y = (gfx::H - h) / 2;
-        gfx::round(x, y, w, h, 28, col::Surface);
-        gfx::roundStroke(x, y, w, h, 28, 2, Color(255, 255, 255, 30));
+        gfx::round(x, y, w, h, 40, Color::hex(0xFF25221F));
         gfx::text(x + 48, y + 36, title, 32, col::Text, true);
-        gfx::round(x + 48, y + 96, w - 96, 74, 18, col::Bg);
+        gfx::round(x + 48, y + 96, w - 96, 74, 37, Color(0, 0, 0, 90));
         std::string shown = value + ((int)(app::time() * 2) % 2 ? "|" : " ");
         std::string fit = shown;
         while (gfx::measure(fit, 30) > w - 140 && fit.size() > 1) { size_t i = 0; u::utf8Next(fit, i); fit = fit.substr(i); }
@@ -66,8 +70,9 @@ struct KeyboardDialog : Dialog {
             for (int c = 0; c < (int)rows[r].size(); c++) {
                 int kw = keyW(r, c);
                 bool f = r == row && c == col;
-                gfx::round(kx, ky, kw, 72, 16, f ? col::White : col::SurfaceHi);
-                gfx::text(kx + kw / 2, ky + 18, keyLabel(rows[r][c]), 28, f ? col::Black : col::Text, f, Align::Center);
+                gfx::round(kx, ky, kw, 72, 24, f ? col::Ivory : Color(255, 255, 255, 26));
+                gfx::text(kx + kw / 2, ky + 18, keyLabel(rows[r][c]), 28, f ? col::Ink : col::Text, f, Align::Center);
+                if (f) ui::focusRing(kx, ky, kw, 72, 24);
                 if (r == 5 && c == 0 && caps) gfx::fill(kx + 30, ky + 60, kw - 60, 4, col::Accent);
                 kx += kw + 10;
             }
@@ -114,20 +119,22 @@ struct KeyboardDialog : Dialog {
 };
 
 struct MenuDialog : Dialog {
-    std::string title;
+    std::string title, note;
     std::vector<std::string> items;
     std::function<void(int)> pick;
     int sel = 0;
     void draw() override {
-        int w = 760, ih = 74, h = 140 + (int)std::min<size_t>(items.size(), 9) * ih, x = (gfx::W - w) / 2, y = (gfx::H - h) / 2;
-        gfx::round(x, y, w, h, 28, col::Surface);
-        gfx::textFit(x + 44, y + 34, w - 88, title, 30, col::Text, true);
+        int w = 860, ih = 74, nh = note.empty() ? 0 : gfx::lineCount(w - 96, note, 25) * 36 + 24;
+        int h = 140 + nh + (int)std::min<size_t>(items.size(), 9) * ih, x = (gfx::W - w) / 2, y = (gfx::H - h) / 2;
+        gfx::round(x, y, w, h, 40, Color::hex(0xFF25221F));
+        gfx::textFit(x + 48, y + 36, w - 96, title, 32, col::Text, true);
+        if (nh) gfx::textWrap(x + 48, y + 92, w - 96, note, 25, col::TextDim, 12, 36);
         int first = std::max(0, std::min(sel - 4, (int)items.size() - 9));
         for (int i = first; i < (int)items.size() && i < first + 9; i++) {
-            int iy = y + 100 + (i - first) * ih;
+            int iy = y + 100 + nh + (i - first) * ih;
             bool f = i == sel;
-            if (f) gfx::round(x + 24, iy, w - 48, ih - 8, 16, col::White);
-            gfx::textFit(x + 52, iy + 18, w - 104, items[i], 26, f ? col::Black : col::Text, f);
+            if (f) { gfx::round(x + 24, iy, w - 48, ih - 8, 33, col::Ivory); ui::focusRing(x + 24, iy, w - 48, ih - 8, 33); }
+            gfx::textFit(x + 56, iy + 17, w - 112, items[i], 27, f ? col::Ink : col::Text, f);
         }
     }
     bool onButton(Btn b) override {
@@ -146,7 +153,7 @@ static std::unique_ptr<Dialog> dialog;
 // Sous un clavier / menu, l'écran ne change pas : on le garde en mémoire (déjà assombri)
 // et on ne redessine que la boîte de dialogue → clavier réactif même en rendu logiciel.
 static SDL_Surface* frameSurf = nullptr;      // surface de rendu (PS4 : fenêtre ; PC : simulation)
-static SDL_Surface* dialogBase = nullptr;
+static std::vector<uint8_t> dialogBase;
 static bool dialogBaseValid = false;
 static bool dirty = true;
 static bool barFocus = false;
@@ -154,10 +161,10 @@ static int barSel = 0;
 static Anim barPill;
 static std::string toastMsg;
 static float toastUntil = 0;
-static float nowT = 0;
+static float nowT = 0, focusAt = -1;
 
 static int tabX(int i);
-static const char* TABS[TAB_COUNT] = {"Accueil", "Recherche", "Films", "Séries", "Animés", "Genres", "Ma liste", "Réglages"};
+static const char* TABS[TAB_COUNT] = {"Recherche", "Accueil", "Films", "Séries", "Animés", "Genres", "Ma liste", "Réglages"};
 
 static bool crumbPending = false;   // une étape est en cours : « ok » sera écrit après la prochaine image
 
@@ -171,6 +178,10 @@ static std::string crumbFile() {
 
 namespace app {
 float time() { return nowT; }
+float focusT() {
+    float t = std::min(1.f, std::max(0.f, (nowT - focusAt) / 0.18f));
+    return 1.f - (1.f - t) * (1.f - t);
+}
 void crumb(const std::string& step) {
     if (FILE* f = fopen(crumbFile().c_str(), "wb")) { fwrite(step.data(), 1, step.size(), f); fclose(f); }
     crumbPending = step != "ok";
@@ -187,15 +198,11 @@ void pop() {
 }
 void replaceAll(std::unique_ptr<Screen> s) { stack.clear(); stack.push_back(std::move(s)); barFocus = false; dirty = true; }
 void openTab(int i) {
-    static const char* names[TAB_COUNT] = {"Accueil", "Recherche", "Films", "Séries", "Animés", "Genres", "Ma liste", "Réglages"};
     barSel = i;
     barPill.to((float)tabX(i));
-    crumb(std::string("fermeture de l'onglet précédent → ") + names[i]);
+    crumb(std::string("ouverture de l'onglet ") + TABS[i]);      // une seule écriture : chacune fait attendre l'écran
     stack.clear();
-    crumb(std::string("création de l'onglet ") + names[i]);
-    auto s = makeTab(i);
-    crumb(std::string("affichage de l'onglet ") + names[i]);
-    replaceAll(std::move(s));
+    replaceAll(makeTab(i));
 }
 void toast(const std::string& msg, float seconds) { toastMsg = msg; toastUntil = nowT + seconds; dirty = true; }
 void keyboard(const std::string& title, const std::string& initial, std::function<void(const std::string&)> onDone, bool url) {
@@ -203,62 +210,118 @@ void keyboard(const std::string& title, const std::string& initial, std::functio
     dialogBaseValid = false;
     dirty = true;
 }
-void menu(const std::string& title, const std::vector<std::string>& items, std::function<void(int)> onPick) {
+void menu(const std::string& title, const std::vector<std::string>& items, std::function<void(int)> onPick, const std::string& note) {
     auto* m = new MenuDialog();
-    m->title = title; m->items = items; m->pick = std::move(onPick);
+    m->title = title; m->note = note; m->items = items; m->pick = std::move(onPick);
     dialog.reset(m);
     dialogBaseValid = false;
     dirty = true;
 }
 bool topBarFocused() { return barFocus; }
 void focusTopBar(bool f) { barFocus = f; dirty = true; }
-void openInBrowser(const std::string& url, const std::string& what) {
-    if (store::browserInApp) {
-        std::string err;
-        crumb("ouverture du navigateur intégré");
-        bool ok = web::open(url, err);
-        crumb("ok");
-        if (ok) return;
-        toast("Navigateur intégré indisponible (" + err + ") : navigateur PS4 à la place", 8.f);
-    } else toast("Ouverture de " + what + " dans le navigateur… (bouton PS pour revenir)", 5.f);
+static void openSystem(const std::string& url) {
+    toast("Ouverture dans le navigateur de la PS4… (bouton PS pour revenir)", 5.f);
     net::openBrowser(url);
 }
+
+static void openInApp(const std::string& url) {
+    std::string err;
+    crumb("ouverture du navigateur intégré");
+    bool ok = inapp::open(url, err);
+    crumb("ok");
+    if (ok) return;
+    toast("Navigateur intégré indisponible (" + err + ") : navigateur de la PS4 à la place", 8.f);
+    net::openBrowser(url);
 }
 
+static float leaveAt = 0;       // fermeture d'Arasaka demandée (OrbisWeb ou mise à jour)
+void leaveSoon(float seconds) { leaveAt = nowT + seconds; }
+
+static void updateTo(const update::Release& r, std::function<void(const std::string&)> say) {
+    auto tell = [say](const std::string& m) { if (say) say(m); toast(m, 60.f); };
+    tell("Téléchargement de la version " + r.version + "…");
+    auto path = std::make_shared<std::string>(), err = std::make_shared<std::string>();
+    auto ready = std::make_shared<bool>(false), ok = std::make_shared<bool>(false);
+    task::run([=] { *ready = update::download(r, *path, *err); if (*ready) *ok = update::install(r, *path, *err); }, [=] {
+        if (*ok) { tell("Installation de la version " + r.version + "… Arasaka se ferme : rouvre-la quand c'est fini."); store::save(); leaveAt = nowT + 3.f; return; }
+        toast("", 0);
+        if (say) say(*ready ? "La version " + r.version + " est prête dans /data/pkg." : "Échec du téléchargement : " + *err + ".");
+        if (!*ready) { toast("Mise à jour : " + *err, 8.f); return; }
+        menu("La mise à jour est téléchargée", {"Fermer Arasaka", "Plus tard"}, [](int k) { if (k == 0) leaveAt = nowT + 0.2f; },
+             "La PS4 n'a pas voulu l'installer toute seule (code " + *err + "). Pas besoin de clé USB : dans les réglages de la PS4, ouvre le menu de GoldHEN, "
+             "règle la source du Package Installer sur le disque interne, puis installe " + r.file + ".");
+    });
+}
+
+void offerUpdate(const update::Release& r, std::function<void(const std::string&)> say) {
+    if (dialog) return;                // on ne coupe pas une saisie : proposé au prochain lancement
+    menu("Mise à jour " + r.version + " disponible", {"Installer", "Plus tard"}, [r, say](int k) { if (k == 0) updateTo(r, say); },
+         "Tu as la version " + std::string(update::VERSION) + ". L'app télécharge la nouvelle (" + std::to_string((r.size + 524288) >> 20) +
+         " Mo), se ferme et la PS4 l'installe. Tes profils et tes listes sont gardés.");
+}
+
+void play(const web::Job& job) {
+    if (store::askOrbis) {
+        menu("Regarder sans pubs avec OrbisWeb ?", {"Oui, OrbisWeb (conseillé)", store::browser == store::System ? "Non, garder le navigateur de la PS4" : "Non, garder « Dans l'app »"}, [job](int k) {
+            store::askOrbis = false;
+            if (k == 0) store::browser = store::OrbisWeb;
+            store::save();
+            play(job);
+        }, "OrbisWeb est un navigateur gratuit qui bloque les pubs. Il s'installe à part. Tu peux changer d'avis dans Réglages > Ouverture des vidéos.");
+        return;
+    }
+    if (store::browser == store::System) { openSystem(job.page); return; }
+    if (store::browser != store::OrbisWeb) { openInApp(job.page); return; }
+    std::string d;
+    crumb("lancement d'OrbisWeb");
+    web::Result r = web::play(job, d);
+    crumb("ok");
+    if (r == web::Result::Launched) { toast("Ouverture d'OrbisWeb…", 6.f); store::save(); leaveAt = nowT + 1.5f; return; }
+    std::string url = job.page;
+    const bool missing = r == web::Result::Missing;
+    menu(missing ? "OrbisWeb n'est pas installé" : "OrbisWeb ne s'est pas ouvert", {"Regarder dans l'app", "Fermer"}, [url](int k) { if (k == 0) openInApp(url); },
+         missing ? "C'est le navigateur qui bloque les pubs. Télécharge son fichier .pkg sur github.com/iHaiDeeZ/OrbisWeb (Releases), installe-le comme Arasaka, puis relance la vidéo." :
+         r == web::Result::Failed ? d :
+         "Ouvre-le depuis l'écran d'accueil : la vidéo l'attend. S'il plante au lancement, va dans Réglages > Réparer OrbisWeb. (code " + d + ")");
+}
+}
 // ------------------------------------------------------------------ barre du haut
 
+static bool tabIcon(int i) { return i == TAB_SEARCH || i == TAB_SETTINGS; }
+static int tabW(int i) { return tabIcon(i) ? 72 : gfx::measure(TABS[i], 27, true) + 52; }
 static int tabX(int i) {
-    int x = 420;
-    for (int k = 0; k < i; k++) x += gfx::measure(TABS[k], 26, true) + 64;
-    return x;
+    int total = 0, x = 0;
+    for (int k = 0; k < TAB_COUNT; k++) { if (k < i) x += tabW(k); total += tabW(k); }
+    return (gfx::W - total) / 2 + x;
 }
 
-static void drawTopBar(int active, bool fade) {
-    if (fade) gfx::vgrad(0, 0, gfx::W, ui::TOPBAR_H + 30, col::Bg, 0.95f, 0.f);
-    ui::wordmark(ui::MARGIN, 34, 42);
+static void drawTopBar(int active) {
+    const int y = 40, h = 68;
+    ui::wordmark(ui::MARGIN, y + 14, 40);
+    int x0 = tabX(0), x1 = tabX(TAB_COUNT - 1) + tabW(TAB_COUNT - 1);
+    gfx::round(x0 - 6, y - 6, x1 - x0 + 12, h + 12, (h + 12) / 2, Color(0, 0, 0, 128));
     int sel = barFocus ? barSel : active;
-    float px = barPill.v;
-    int pw = gfx::measure(TABS[sel], 26, true) + 44;
-    if (sel >= 0) {
-        if (barFocus) gfx::round((int)px - 22, 26, pw, 58, 29, col::White);
-        else gfx::round((int)px - 22, 26, pw, 58, 29, Color(255, 255, 255, 34));
+    // la pastille glisse d'un onglet à l'autre et prend sa largeur en route
+    int px = (int)barPill.v, pw = tabW(sel);
+    for (int i = 0; i + 1 < TAB_COUNT; i++) {
+        int a = tabX(i), b = tabX(i + 1);
+        if (px >= a && px < b) { float t = (float)(px - a) / (b - a); pw = (int)(tabW(i) * (1 - t) + tabW(i + 1) * t); }
     }
+    if (barFocus) ui::focusRing(px, y, pw, h, h / 2);
+    gfx::round(px, y, pw, h, h / 2, barFocus ? col::Accent : col::Ivory);
     for (int i = 0; i < TAB_COUNT; i++) {
-        bool on = i == sel;
-        Color c = on ? (barFocus ? col::Black : col::White) : col::TextDim;
-        gfx::text(tabX(i), 40, TABS[i], 26, c, on);
+        int cx = tabX(i) + tabW(i) / 2;
+        Color c = cx > px && cx < px + pw ? col::Ink : col::Text;
+        if (tabIcon(i)) ui::icon(i == TAB_SEARCH ? 'f' : 'g', cx, y + h / 2, 34, c);
+        else gfx::text(cx, y + 18, TABS[i], 27, c, true, Align::Center);
     }
-    if (Profile* p = store::current()) {
-        int ax = gfx::W - ui::MARGIN - 60;
-        ui::avatar(ax, 25, 60, p->avatar);
-        gfx::text(ax - 16, 40, p->name, 24, col::TextDim, false, Align::Right);
-    }
+    if (Profile* p = store::current()) ui::avatar(gfx::W - ui::MARGIN - h, y, h, p->avatar);
 }
-
 // ------------------------------------------------------------------ entrées
 
 static void dispatch(Btn b) {
     dirty = true;
+    focusAt = nowT;
     if (dialog) { if (!dialog->onButton(b)) dialog.reset(); return; }
     if (stack.empty()) return;
     // L1 / R1 : onglet précédent / suivant, depuis n'importe quel écran (sauf profils)
@@ -294,6 +357,7 @@ struct Repeat { bool held = false; Btn b; float next = 0; };
 static Repeat rep;
 
 static void press(Btn b, bool down) {
+    repo::touch();
     bool dir = b == Btn::Up || b == Btn::Down || b == Btn::Left || b == Btn::Right;
     if (down) {
         dispatch(b);
@@ -381,40 +445,38 @@ static std::vector<std::string> script;
 static SDL_Surface* simSurface = nullptr;
 static size_t scriptPos = 0;
 static float scriptWait = 0;
-static void scriptStep(SDL_Renderer* R, SDL_Window* win, bool& running, float dt);
+static void scriptStep(bool& running, float dt);
 #endif
 
 // ------------------------------------------------------------------ main
 
 static void drawFrame() {
-    SDL_Renderer* R = gfx::renderer();
-    if (dialog && frameSurf && dialogBaseValid) {
-        SDL_BlitSurface(dialogBase, nullptr, frameSurf, nullptr);   // fond figé : simple copie
+    const size_t bytes = (size_t)frameSurf->pitch * frameSurf->h;
+    if (dialog && dialogBaseValid) {
+        memcpy(frameSurf->pixels, dialogBase.data(), bytes);   // fond figé : simple copie
     } else {
-        SDL_SetRenderDrawColor(R, col::Bg.r, col::Bg.g, col::Bg.b, 255);
-        SDL_RenderClear(R);
+        img::Tint tint;
+        if (!stack.empty()) tint = stack.back()->tint();
+        col::Bg = tint.bg; col::Accent = tint.accent;
+        gfx::unclip();
+        gfx::fill(0, 0, gfx::W, gfx::H, Color(col::Bg.r, col::Bg.g, col::Bg.b));
         if (!stack.empty()) {
             Screen* s = stack.back().get();
             s->draw();
-            if (s->hasTopBar() && stack.size() == 1) drawTopBar(s->tabIndex(), s->topBarFade());
+            if (s->hasTopBar() && stack.size() == 1) drawTopBar(s->tabIndex());
         }
         if (dialog) {
             gfx::fill(0, 0, gfx::W, gfx::H, Color(0, 0, 0, 195));
-            if (frameSurf) {
-#if SDL_VERSION_ATLEAST(2, 0, 10)
-                SDL_RenderFlush(R);
-#endif
-                if (!dialogBase) dialogBase = SDL_CreateRGBSurfaceWithFormat(0, gfx::W, gfx::H, 32, frameSurf->format->format);
-                if (dialogBase) { SDL_BlitSurface(frameSurf, nullptr, dialogBase, nullptr); dialogBaseValid = true; }
-            }
+            const uint8_t* px = (const uint8_t*)frameSurf->pixels;
+            dialogBase.assign(px, px + bytes);
+            dialogBaseValid = true;
         }
     }
     if (dialog) dialog->draw();
     if (!toastMsg.empty() && nowT < toastUntil) {
         int w = gfx::measure(toastMsg, 24) + 64, x = (gfx::W - w) / 2, y = gfx::H - 130;
-        gfx::round(x, y, w, 64, 32, Color(30, 33, 40, 240));
-        gfx::roundStroke(x, y, w, 64, 32, 2, Color(255, 255, 255, 40));
-        gfx::text(gfx::W / 2, y + 17, toastMsg, 24, col::Text, false, Align::Center);
+        gfx::round(x, y, w, 64, 32, col::Ivory);
+        gfx::text(gfx::W / 2, y + 17, toastMsg, 24, col::Ink, true, Align::Center);
     }
 }
 
@@ -425,36 +487,26 @@ int main(int, char**) {
 #endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) != 0) return 1;
     SDL_Window* win;
-    SDL_Renderer* R;
 #ifdef __PS4__
     win = SDL_CreateWindow("Arasaka", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, gfx::W, gfx::H, 0);
-    SDL_Surface* surf = SDL_GetWindowSurface(win);
-    R = SDL_CreateSoftwareRenderer(surf);
-    frameSurf = surf;
+    frameSurf = SDL_GetWindowSurface(win);
     const std::string assets = "/app0/assets/";
 #else
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
     int ww = getenv("ARASAKA_FULLRES") ? gfx::W : 1280, wh = getenv("ARASAKA_FULLRES") ? gfx::H : 720;
     win = SDL_CreateWindow("Arasaka (test PC)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, SDL_WINDOW_RESIZABLE);
-    if (getenv("ARASAKA_PS4SIM")) {
-        // même chemin que la PS4 : rendu logiciel dans une surface 1920×1080, recopiée dans la fenêtre
-        simSurface = SDL_CreateRGBSurfaceWithFormat(0, gfx::W, gfx::H, 32, SDL_PIXELFORMAT_ARGB8888);
-        R = SDL_CreateSoftwareRenderer(simSurface);
-        frameSurf = simSurface;
-    } else {
-        R = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-        SDL_RenderSetLogicalSize(R, gfx::W, gfx::H);
-    }
+    // même chemin que la PS4 : image 1920×1080 en mémoire, recopiée dans la fenêtre
+    simSurface = frameSurf = SDL_CreateRGBSurfaceWithFormat(0, gfx::W, gfx::H, 32, SDL_PIXELFORMAT_BGR888);
     const std::string assets = "assets/";
 #endif
-    if (!win || !R) return 2;
+    if (!win || !frameSurf) return 2;
     for (int i = 0; i < SDL_NumJoysticks(); i++) SDL_JoystickOpen(i);
 
-    if (!gfx::init(R, assets + "fonts/Gontserrat-Regular.ttf")) return 3;
+    if (!gfx::init(frameSurf, assets + "fonts/Gontserrat-Regular.ttf")) return 3;
     net::init();
     store::load();
     ui::initAssets();
     img::startWorkers(3);
+    update::cleanup();
 
     // plantage lors de la session précédente ?
     std::string lastCrumb;
@@ -469,17 +521,17 @@ int main(int, char**) {
 #ifndef __PS4__
     if (const char* sc = getenv("ARASAKA_SCRIPT")) { std::istringstream is(sc); std::string tok; while (is >> tok) script.push_back(tok); }
 #endif
-    barPill.snap((float)tabX(0));
+    barPill.snap((float)tabX(TAB_HOME));
 
     uint32_t last = SDL_GetTicks();
     bool running = true;
     float blinkT = 0;
     while (running) {
         // navigateur intégré affiché : il prend la manette et l'écran, l'app attend sa fermeture
-        if (web::running()) {
+        if (inapp::running()) {
             SDL_Event we;
             while (SDL_PollEvent(&we)) { if (we.type == SDL_QUIT) running = false; }
-            if (web::poll()) { dirty = true; rep.held = false; }
+            if (inapp::poll()) { dirty = true; rep.held = false; }
             SDL_Delay(30);
             last = SDL_GetTicks();
             continue;
@@ -524,13 +576,16 @@ int main(int, char**) {
         if (rep.held && nowT >= rep.next) { dispatch(rep.b); rep.next = nowT + 0.11f; }
 
 #ifndef __PS4__
-        if (!script.empty()) scriptStep(R, win, running, dt);
+        if (!script.empty()) scriptStep(running, dt);
 #endif
+        if (nowT - focusAt < 0.2f + dt) dirty = true;          // animation du focus
+        if (tmdb::pump()) dirty = true;
         if (task::pump()) dirty = true;
         if (img::pump()) dirty = true;
         if (!stack.empty() && stack.back()->update(dt)) dirty = true;
         if (barPill.step(dt, 16.f)) dirty = true;
         if (!toastMsg.empty() && nowT >= toastUntil) { toastMsg.clear(); dirty = true; }
+        if (app::leaveAt > 0 && nowT >= app::leaveAt) { app::leaveAt = 0; web::leave(); }
         if (dialog) { blinkT += dt; if (blinkT > 0.5f) { blinkT = 0; dirty = true; } }
 
         if (dirty) {
@@ -552,8 +607,8 @@ int main(int, char**) {
             static bool splashHidden = false;
             if (!splashHidden) { splashHidden = true; sceSystemServiceHideSplashScreen(); }
 #else
-            if (simSurface) { SDL_Surface* ws = SDL_GetWindowSurface(win); SDL_BlitScaled(simSurface, nullptr, ws, nullptr); SDL_UpdateWindowSurface(win); }
-            else SDL_RenderPresent(R);
+            SDL_BlitScaled(simSurface, nullptr, SDL_GetWindowSurface(win), nullptr);
+            SDL_UpdateWindowSurface(win);
 #endif
         } else SDL_Delay(12);
     }
@@ -562,7 +617,7 @@ int main(int, char**) {
 }
 
 #ifndef __PS4__
-static void scriptStep(SDL_Renderer* R, SDL_Window* win, bool& running, float dt) {
+static void scriptStep(bool& running, float dt) {
     if (scriptWait > 0) { scriptWait -= dt; return; }
     if (scriptPos >= script.size()) return;
     std::string t = script[scriptPos++];
@@ -573,13 +628,10 @@ static void scriptStep(SDL_Renderer* R, SDL_Window* win, bool& running, float dt
     if (t == "quit") { running = false; return; }
     if (u::startsWith(t, "shot:")) {
         drawFrame();
-        int w, h;
-        SDL_GetRendererOutputSize(R, &w, &h);
+        const int w = gfx::W, h = gfx::H;
         std::vector<uint8_t> px((size_t)w * h * 3);
-        SDL_RenderReadPixels(R, nullptr, SDL_PIXELFORMAT_RGB24, px.data(), w * 3);
-        if (!simSurface) SDL_RenderPresent(R);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) memcpy(&px[((size_t)y * w + x) * 3], (uint8_t*)simSurface->pixels + (size_t)y * simSurface->pitch + x * 4, 3);
         savePng("build/pc/shots/" + t.substr(5) + ".png", px, w, h);
-        (void)win;
     }
 }
 #endif

@@ -421,11 +421,42 @@ HomeData parseHome(const std::string& src, const std::string& url) {
     return h;
 }
 
+/**
+ * Résultats donnés par le site lui-même (moteur DLE), sans les suggestions ni la colonne de côté.
+ * false = page non reconnue : on devine d'après les titres.
+ */
+static bool siteResults(const Document& doc, const std::string& url, std::vector<MediaItem>& out) {
+    std::string info;
+    for (Node* n : doc.select(".berrors")) info += n->textAll() + " ";
+    static auto some = u::rx(R"(trouv(?:é|e)\s+\d+)", true), none = u::rx(R"(aucun r(?:é|e)sultat|recherche est suspendue)", true);
+    if (u::search(info, some)) {
+        Node* form = doc.selectFirst("form#fullsearch");
+        Node* zone = form ? form->parent : doc.byId("dle-content");
+        std::unordered_set<std::string> have;
+        if (zone) for (auto& c : collectCards(doc, url))
+            if (zone->isAncestorOf(c.root) && !(form && form->isAncestorOf(c.root)) && have.insert(c.item.url).second) out.push_back(c.item);
+        return !out.empty();
+    }
+    return u::search(info, none);
+}
+
+/** Mots trop courants : présents dans presque toutes les suggestions, ils ne disent rien du titre cherché. */
+std::vector<std::string> searchWords(const std::string& query) {
+    static const std::set<std::string> stop = {"le", "la", "les", "un", "une", "des", "du", "de", "et", "en", "au", "aux", "the", "of", "and", "to", "in", "l", "d"};
+    std::vector<std::string> all, useful;
+    for (auto& t : u::split(u::fold(query), ' ')) {
+        if (t.empty()) continue;
+        all.push_back(t);
+        if (!stop.count(t)) useful.push_back(t);
+    }
+    return useful.empty() ? all : useful;
+}
+
 PageData parseSearch(const std::string& src, const std::string& url, const std::string& query) {
     auto doc = html::parse(src, url);
+    { PageData found; if (siteResults(*doc, url, found.items)) return found; }
     auto sections = sectionsOf(*doc, url, 1);
-    std::vector<std::string> tokens;
-    for (auto& t : u::split(u::fold(query), ' ')) if (t.size() >= 2) tokens.push_back(t);
+    std::vector<std::string> tokens = searchWords(query);
     auto hit = [&](const MediaItem& i) {
         std::string n = u::fold(i.title + " " + i.subtitle);
         for (auto& t : tokens) if (u::contains(n, t)) return true;
@@ -553,6 +584,39 @@ static std::string hostLabel(const Node* el) {
     return s;
 }
 
+/** Chemin CSS d'un élément depuis l'ancêtre le plus proche qui a un id. */
+static std::string cssPath(const Document& doc, const Node* el) {
+    static auto idRx = u::rx(R"(^[A-Za-z][\w-]*$)");
+    std::string path;
+    for (const Node* n = el; n && n->tag != "#root" && n->tag != "html"; n = n->parent) {
+        std::string id = n->id();
+        if (!id.empty() && u::full(id, idRx) && doc.byId(id) == n) return "#" + id + (path.empty() ? "" : " > " + path);
+        int k = 1;
+        for (const Node* s = n->prevElementSibling(); s; s = s->prevElementSibling()) k++;
+        path = n->tag + ":nth-child(" + std::to_string(k) + ")" + (path.empty() ? "" : " > " + path);
+        if (n->tag == "body") return "body" + path.substr(path.find(" > ") == std::string::npos ? path.size() : path.find(" > "));
+    }
+    return path;
+}
+
+/** Bouton à retrouver dans la vraie page (lecteurs chiffrés, ex. data-v + playSafe()). */
+struct ClickFinder {
+    const Document& doc;
+    std::map<std::string, std::map<std::string, std::vector<Node*>>> byTag;   // textes calculés une seule fois par balise
+    Click of(Node* el) {
+        auto it = byTag.find(el->tag);
+        if (it == byTag.end()) {
+            it = byTag.emplace(el->tag, std::map<std::string, std::vector<Node*>>()).first;
+            for (Node* n : doc.select(el->tag)) it->second[n->textAll()].push_back(n);
+        }
+        Click c{cssPath(doc, el), el->tag, el->textAll(), 0};
+        auto& same = it->second[c.text];
+        auto k = std::find(same.begin(), same.end(), el);
+        if (k != same.end()) c.ord = (int)(k - same.begin());
+        return c;
+    }
+};
+
 static bool blockedHost(const std::string& h) {
     static const char* ads[] = {"doubleclick", "googlesyndication", "adservice", "popads", "propeller", "adsterra", "exoclick", "juicyads"};
     for (auto a : ads) if (u::contains(h, a)) return true;
@@ -569,7 +633,7 @@ static std::string externalUrlNear(const Document& doc, Node* el, const std::str
     return "";
 }
 
-static std::vector<Player> playersIn(const Document& doc, Node* container, const std::string& pageUrl, const std::unordered_set<Node*>& exclude = {}) {
+static std::vector<Player> playersIn(const Document& doc, ClickFinder& clicks, Node* container, const std::string& pageUrl, const std::unordered_set<Node*>& exclude = {}) {
     std::vector<Player> raw;
     std::vector<Node*> lab;
     for (Node* el : sel(container, "a, button, li, span, div, option")) if (u::full(labelOf(el), PLAYER_TEXT())) lab.push_back(el);
@@ -577,7 +641,7 @@ static std::vector<Player> playersIn(const Document& doc, Node* container, const
         bool ex = false;
         for (Node* p : el->parents()) if (exclude.count(p)) { ex = true; break; }
         if (ex) continue;
-        raw.push_back({labelOf(el), externalUrlNear(doc, el, pageUrl), hostLabel(el)});
+        raw.push_back({labelOf(el), externalUrlNear(doc, el, pageUrl), hostLabel(el), clicks.of(el)});
     }
     for (Node* f : sel(container, "iframe")) {
         bool ex = false;
@@ -585,7 +649,7 @@ static std::vector<Player> playersIn(const Document& doc, Node* container, const
         if (ex) continue;
         std::string src = urlFrom(doc, f);
         if (src.empty() || blockedHost(u::host(src)) || u::contains(src, "facebook") || u::contains(src, "youtube.com/embed")) continue;
-        raw.push_back({"Lecteur", src, hostName(src)});
+        raw.push_back({"Lecteur", src, hostName(src), {}});
     }
     // dédoublonnage par URL (les lecteurs sans URL restent tous : chiffrés, un par hébergeur)
     std::vector<Player> d;
@@ -717,6 +781,11 @@ Detail parseDetail(const std::string& src, const std::string& url) {
         for (auto& kv : info) if (kv.first == label) have = true;
         if (!value.empty() && !have) info.push_back({label, value});
     }
+    for (auto& kv : info) {
+        std::string k = u::fold(kv.first);
+        if (d.quality.empty() && u::startsWith(u::trim(k), "qualit")) d.quality = u::utf8Take(kv.second, 30);
+        if (d.version.empty() && (u::startsWith(u::trim(k), "version") || u::startsWith(u::trim(k), "langue"))) d.version = u::utf8Take(kv.second, 30);
+    }
     static auto badgeRx = u::rx("vostfr|vf|french|hd|4k|multi", true);
     for (Node* e : doc.select("[class*=badge], [class*=label], [class*=qual], [class*=lang], [class*=tag]")) {
         std::string t = e->textAll();
@@ -748,10 +817,11 @@ Detail parseDetail(const std::string& src, const std::string& url) {
     if (d.badges.size() > 4) d.badges.resize(4);
 
     // ---- lecteurs (les conteneurs des épisodes sont exclus : leurs lecteurs appartiennent aux épisodes)
+    ClickFinder clicks{doc, {}};
     std::unordered_set<Node*> episodeTargets;
     for (Node* el : doc.select("[data-rel], [rel], [data-target], [aria-controls], a[href^=#]"))
         if (u::full(el->textAll(), EPISODE_ITEM())) if (Node* t = targetOf(doc, el)) episodeTargets.insert(t);
-    d.players = playersIn(doc, doc.body(), url, episodeTargets);
+    d.players = playersIn(doc, clicks, doc.body(), url, episodeTargets);
     for (Node* s : doc.select("script")) {
         int k = 0;
         for (std::sregex_iterator it(s->text.begin(), s->text.end(), EMBED_IN_SCRIPT()), end; it != end && k < 10; ++it, ++k) {
@@ -778,16 +848,16 @@ Detail parseDetail(const std::string& src, const std::string& url) {
         int num = u::full(t, EPISODE_ITEM(), em) ? u::toInt(em[1].str(), -1) : -1;
         std::string lang = langOf(el);
         if (lang.empty()) lang = "Épisodes";
-        auto eps = playersIn(doc, el, url);
+        auto eps = playersIn(doc, clicks, el, url);
         if (eps.empty()) { std::string x = urlFrom(doc, el); if (!x.empty() && !isInternal(x, url)) eps.push_back({"Lecteur 1", x, hostName(x)}); }
-        if (eps.empty()) if (Node* tg = targetOf(doc, el)) eps = playersIn(doc, tg, url);
+        if (eps.empty()) if (Node* tg = targetOf(doc, el)) eps = playersIn(doc, clicks, tg, url);
         std::string pageUrl = doc.absUrl(el, "href");
         if (pageUrl.empty() || !isInternal(pageUrl, url) || u::substringBefore(pageUrl, '#') == u::substringBefore(url, '#')) pageUrl.clear();
         if (!groups.count(lang)) langOrder.push_back(lang);
         auto& list = groups[lang];
         bool dup = false;
         for (auto& e : list) if (e.name == t) dup = true;
-        if (!dup) list.push_back(Episode{t, num, eps, pageUrl});
+        if (!dup) list.push_back(Episode{t, num, eps, pageUrl, clicks.of(el)});
     }
     for (auto& l : langOrder) d.langs.push_back({l, groups[l]});
     std::stable_sort(d.langs.begin(), d.langs.end(), [](const LangGroup& a, const LangGroup& b) {

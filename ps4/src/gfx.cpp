@@ -6,6 +6,8 @@
 #include <sstream>
 #include <cmath>
 #include <algorithm>
+#include <cstring>
+#include <emmintrin.h>
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "../third_party/stb_truetype.h"
@@ -16,43 +18,114 @@
 #include "../third_party/stb_image.h"
 #include "images.h"
 
+namespace col { Color Bg = BgDef, Accent = AccentDef; }
+
 namespace gfx {
 
-static SDL_Renderer* R = nullptr;
+static uint32_t* scr = nullptr;                          // pixels de l'écran
+static int pitch = 0;                                    // largeur d'une ligne, en pixels
+static int cx0 = 0, cy0 = 0, cx1 = W, cy1 = H;           // zone de dessin (clip)
 static std::string fontData;
 static stbtt_fontinfo font;
 static float ascentRatio = 0.8f;
 
-struct Glyph { SDL_Texture* tex = nullptr; int w = 0, h = 0, xoff = 0, yoff = 0; float adv = 0; };
+struct Glyph { Tex* tex = nullptr; int w = 0, h = 0, xoff = 0, yoff = 0; float adv = 0; };
 static std::unordered_map<uint64_t, Glyph> glyphs;
-static SDL_Texture* white = nullptr;
-static SDL_Texture* vgradTex[2] = {nullptr, nullptr};    // [0] montant, [1] descendant
-static SDL_Texture* hgradTex[2] = {nullptr, nullptr};
-// Pas de SDL_RenderCopyEx (retournements) : le rendu logiciel de la PS4 laisse des coutures.
-// Chaque coin a donc sa propre texture (0 haut-gauche, 1 haut-droit, 2 bas-droit, 3 bas-gauche).
-struct Quad { SDL_Texture* t[4]; };
+// Chaque coin a sa propre texture (0 haut-gauche, 1 haut-droit, 2 bas-droit, 3 bas-gauche).
+struct Quad { Tex* t[4]; };
 static std::map<int, Quad> corners;                        // quart de disque plein, par rayon
 static std::map<std::pair<int, int>, Quad> rings;          // quart d'anneau, par (rayon, épaisseur)
 
-SDL_Renderer* renderer() { return R; }
+// ------------------------------------------------------------------ pixels (SSE2 : présent sur toutes les PS4)
 
-SDL_Texture* textureFromRGBA(const uint8_t* px, int w, int h) {
-    SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom((void*)px, w, h, 32, w * 4, SDL_PIXELFORMAT_ABGR8888);
-    if (!s) return nullptr;
-    SDL_Texture* t = SDL_CreateTextureFromSurface(R, s);
-    SDL_FreeSurface(s);
-    if (t) SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+static inline uint32_t mul255(uint32_t a, uint32_t b) { uint32_t x = a * b + 128; return (x + (x >> 8)) >> 8; }
+static inline uint32_t premul(uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+    return mul255(r, a) | mul255(g, a) << 8 | mul255(b, a) << 16 | a << 24;
+}
+static inline uint32_t premul(Color c) { return premul(c.r, c.g, c.b, c.a); }
+
+static inline __m128i div255(__m128i x) { x = _mm_add_epi16(x, _mm_set1_epi16(128)); return _mm_srli_epi16(_mm_add_epi16(x, _mm_srli_epi16(x, 8)), 8); }
+/** d = s·m + d·(1 - opacité de s·m), sur 2 pixels élargis à 16 bits. */
+static inline __m128i over(__m128i d, __m128i s, __m128i m) {
+    s = div255(_mm_mullo_epi16(s, m));
+    __m128i a = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s, 0xFF), 0xFF);
+    return _mm_add_epi16(s, div255(_mm_mullo_epi16(d, _mm_sub_epi16(_mm_set1_epi16(255), a))));
+}
+
+/** Pose une ligne d'image, teintée par mod (couleur prémultipliée ; blanc opaque = telle quelle). */
+static void blendRow(uint32_t* d, const uint32_t* s, int n, uint32_t mod) {
+    const __m128i z = _mm_setzero_si128(), m = _mm_unpacklo_epi8(_mm_set1_epi32((int)mod), z), full = _mm_set1_epi32((int)0xFF000000);
+    const bool plain = mod == 0xFFFFFFFFu;
+    int i = 0;
+    for (; i + 4 <= n; i += 4) {
+        __m128i p = _mm_loadu_si128((const __m128i*)(s + i));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(p, z)) == 0xFFFF) continue;                                  // transparent
+        if (plain && _mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(p, full), full)) == 0xFFFF) { _mm_storeu_si128((__m128i*)(d + i), p); continue; }
+        __m128i q = _mm_loadu_si128((const __m128i*)(d + i));
+        __m128i lo = over(_mm_unpacklo_epi8(q, z), _mm_unpacklo_epi8(p, z), m), hi = over(_mm_unpackhi_epi8(q, z), _mm_unpackhi_epi8(p, z), m);
+        _mm_storeu_si128((__m128i*)(d + i), _mm_packus_epi16(lo, hi));
+    }
+    for (; i < n; i++) {
+        if (!s[i]) continue;
+        __m128i r = over(_mm_unpacklo_epi8(_mm_cvtsi32_si128((int)d[i]), z), _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)s[i]), z), m);
+        d[i] = (uint32_t)_mm_cvtsi128_si32(_mm_packus_epi16(r, r));
+    }
+}
+
+/** Ligne d'une seule couleur (prémultipliée). */
+static void fillRow(uint32_t* d, int n, uint32_t c) {
+    const uint32_t a = c >> 24;
+    if (a == 255) { std::fill_n(d, n, c); return; }
+    if (!a) return;
+    const __m128i z = _mm_setzero_si128(), s = _mm_unpacklo_epi8(_mm_set1_epi32((int)c), z), k = _mm_set1_epi16((short)(255 - a));
+    int i = 0;
+    for (; i + 4 <= n; i += 4) {
+        __m128i q = _mm_loadu_si128((const __m128i*)(d + i));
+        __m128i lo = _mm_add_epi16(s, div255(_mm_mullo_epi16(_mm_unpacklo_epi8(q, z), k))), hi = _mm_add_epi16(s, div255(_mm_mullo_epi16(_mm_unpackhi_epi8(q, z), k)));
+        _mm_storeu_si128((__m128i*)(d + i), _mm_packus_epi16(lo, hi));
+    }
+    for (; i < n; i++) {
+        __m128i r = _mm_add_epi16(s, div255(_mm_mullo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128((int)d[i]), z), k)));
+        d[i] = (uint32_t)_mm_cvtsi128_si32(_mm_packus_epi16(r, r));
+    }
+}
+
+/** Dessine l'image à sa taille, à partir de (sx, sy) dans l'image, limitée à la zone de dessin. */
+static void blit(const Tex* t, int x, int y, uint32_t mod, int sx = 0, int sy = 0, int w = 1 << 20, int h = 1 << 20) {
+    if (!t || !(mod >> 24)) return;
+    w = std::min(w, t->w - sx); h = std::min(h, t->h - sy);
+    int x0 = std::max(x, cx0), x1 = std::min(x + w, cx1), y0 = std::max(y, cy0), y1 = std::min(y + h, cy1);
+    if (x0 >= x1) return;
+    const bool copy = t->opaque && mod == 0xFFFFFFFFu;
+    for (int r = y0; r < y1; r++) {
+        const uint32_t* s = &t->px[(size_t)(r - y + sy) * t->w + (x0 - x + sx)];
+        uint32_t* d = scr + (size_t)r * pitch + x0;
+        if (copy) memcpy(d, s, (size_t)(x1 - x0) * 4); else blendRow(d, s, x1 - x0, mod);
+    }
+}
+
+Tex* textureFromRGBA(const uint8_t* px, int w, int h) {
+    if (!px || w <= 0 || h <= 0) return nullptr;
+    auto* t = new Tex;
+    t->w = w; t->h = h; t->opaque = true;
+    t->px.resize((size_t)w * h);
+    for (size_t i = 0; i < t->px.size(); i++, px += 4) {
+        if (px[3] == 255) { memcpy(&t->px[i], px, 4); continue; }
+        t->opaque = false;
+        t->px[i] = premul(px[0], px[1], px[2], px[3]);
+    }
     return t;
 }
 
-static SDL_Texture* alphaTexture(const std::vector<uint8_t>& a, int w, int h) {
+static Tex* alphaTexture(const std::vector<uint8_t>& a, int w, int h) {
     std::vector<uint8_t> px((size_t)w * h * 4);
     for (int i = 0; i < w * h; i++) { px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = 255; px[i * 4 + 3] = a[i]; }
     return textureFromRGBA(px.data(), w, h);
 }
 
-bool init(SDL_Renderer* r, const std::string& fontPath) {
-    R = r;
+bool init(SDL_Surface* screen, const std::string& fontPath) {
+    if (!screen || screen->w != W || screen->h != H || screen->format->BytesPerPixel != 4) return false;
+    scr = (uint32_t*)screen->pixels; pitch = screen->pitch / 4;
     std::ifstream f(fontPath, std::ios::binary);
     if (!f) return false;
     std::stringstream ss; ss << f.rdbuf(); fontData = ss.str();
@@ -60,28 +133,15 @@ bool init(SDL_Renderer* r, const std::string& fontPath) {
     int asc, desc, gap;
     stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
     ascentRatio = (float)asc / (float)(asc - desc);
-    std::vector<uint8_t> one(1, 255);
-    white = alphaTexture(one, 1, 1);
-    std::vector<uint8_t> g(256), gr(256);
-    for (int i = 0; i < 256; i++) { g[i] = (uint8_t)i; gr[i] = (uint8_t)(255 - i); }
-    vgradTex[0] = alphaTexture(g, 1, 256); vgradTex[1] = alphaTexture(gr, 1, 256);
-    hgradTex[0] = alphaTexture(g, 256, 1); hgradTex[1] = alphaTexture(gr, 256, 1);
     return true;
 }
 
-static void setColor(SDL_Texture* t, Color c) {
-    SDL_SetTextureColorMod(t, c.r, c.g, c.b);
-    SDL_SetTextureAlphaMod(t, c.a);
-}
-
 void fill(int x, int y, int w, int h, Color c) {
-    if (w <= 0 || h <= 0 || c.a == 0) return;
-    SDL_SetRenderDrawBlendMode(R, c.a == 255 ? SDL_BLENDMODE_NONE : SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(R, c.r, c.g, c.b, c.a);
-    SDL_Rect rc{x, y, w, h};
-    SDL_RenderFillRect(R, &rc);
+    int x0 = std::max(x, cx0), x1 = std::min(x + w, cx1), y0 = std::max(y, cy0), y1 = std::min(y + h, cy1);
+    if (x0 >= x1 || c.a == 0) return;
+    const uint32_t p = premul(c);
+    for (int r = y0; r < y1; r++) fillRow(scr + (size_t)r * pitch + x0, x1 - x0, p);
 }
-
 /** Les 4 coins à partir du coin haut-gauche (valeur alpha par pixel). */
 static Quad makeQuad(const std::vector<uint8_t>& tl, int r) {
     Quad q;
@@ -127,9 +187,7 @@ static Quad& ring(int r, int t) {
 }
 
 static void blitCorner(Quad& q, int x, int y, int r, int k, Color c) {
-    SDL_Rect d{x, y, r, r};
-    setColor(q.t[k], c);
-    SDL_RenderCopy(R, q.t[k], nullptr, &d);
+    blit(q.t[k], x, y, premul(c));
 }
 
 void round(int x, int y, int w, int h, int r, Color c) {
@@ -163,26 +221,20 @@ void roundStroke(int x, int y, int w, int h, int r, int th, Color c) {
 void circle(int cx, int cy, int r, Color c) { round(cx - r, cy - r, 2 * r, 2 * r, r, c); }
 
 void vgrad(int x, int y, int w, int h, Color c, float a0, float a1) {
-    if (w <= 0 || h <= 0) return;
-    // tranche de la texture 0..255 correspondant à [a0, a1]
-    int s0 = (int)(std::min(a0, a1) * 255), s1 = (int)(std::max(a0, a1) * 255);
-    if (s1 <= s0) { fill(x, y, w, h, c.alpha(a0)); return; }
-    bool down = a0 > a1;
-    SDL_Rect src{0, down ? 255 - s1 : s0, 1, s1 - s0}, dst{x, y, w, h};
-    setColor(vgradTex[down], c);
-    SDL_RenderCopy(R, vgradTex[down], &src, &dst);
+    int x0 = std::max(x, cx0), x1 = std::min(x + w, cx1);
+    if (x0 >= x1 || h <= 0) return;
+    for (int r = std::max(y, cy0); r < std::min(y + h, cy1); r++)
+        fillRow(scr + (size_t)r * pitch + x0, x1 - x0, premul(c.alpha(a0 + (a1 - a0) * (r - y + 0.5f) / h)));
 }
 
 void hgrad(int x, int y, int w, int h, Color c, float a0, float a1) {
-    if (w <= 0 || h <= 0) return;
-    int s0 = (int)(std::min(a0, a1) * 255), s1 = (int)(std::max(a0, a1) * 255);
-    if (s1 <= s0) { fill(x, y, w, h, c.alpha(a0)); return; }
-    bool down = a0 > a1;
-    SDL_Rect src{down ? 255 - s1 : s0, 0, s1 - s0, 1}, dst{x, y, w, h};
-    setColor(hgradTex[down], c);
-    SDL_RenderCopy(R, hgradTex[down], &src, &dst);
+    int x0 = std::max(x, cx0), x1 = std::min(x + w, cx1);
+    if (x0 >= x1 || h <= 0) return;
+    static std::vector<uint32_t> row;
+    row.resize(x1 - x0);
+    for (int i = x0; i < x1; i++) row[i - x0] = premul(c.alpha(a0 + (a1 - a0) * (i - x + 0.5f) / w));
+    for (int r = std::max(y, cy0); r < std::min(y + h, cy1); r++) blendRow(scr + (size_t)r * pitch + x0, row.data(), x1 - x0, 0xFFFFFFFFu);
 }
-
 // ------------------------------------------------------------------ texte
 
 static Glyph& glyph(uint32_t cp, int size, bool bold) {
@@ -201,21 +253,25 @@ static Glyph& glyph(uint32_t cp, int size, bool bold) {
     }
     int adv, lsb;
     stbtt_GetGlyphHMetrics(&font, idx, &adv, &lsb);
-    g.adv = adv * scale + (bold ? 1.f : 0.f);
+    // graisse simulée (la police n'a qu'une épaisseur) : le trait est épaissi selon la taille
+    const int e = bold ? std::max(1, (size + 10) / 24) : 0, ev = e / 2;
+    g.adv = adv * scale + e * 0.85f;
     int x0, y0, x1, y1;
     stbtt_GetGlyphBitmapBox(&font, idx, scale, scale, &x0, &y0, &x1, &y1);
     int w = x1 - x0, h = y1 - y0;
     if (w > 0 && h > 0) {
-        int bw = w + (bold ? 1 : 0);
-        std::vector<uint8_t> a((size_t)w * h), b((size_t)bw * h, 0);
+        int bw = w + e, bh = h + ev;
+        std::vector<uint8_t> a((size_t)w * h), b((size_t)bw * bh, 0);
         stbtt_MakeGlyphBitmap(&font, a.data(), w, h, w, scale, scale, idx);
-        for (int y = 0; y < h; y++) for (int x = 0; x < bw; x++) {
-            int v = x < w ? a[y * w + x] : 0;
-            if (bold && x > 0) v = std::max(v, (int)a[y * w + x - 1]);
-            b[y * bw + x] = (uint8_t)v;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            uint8_t v = a[y * w + x];
+            if (v) for (int dy = 0; dy <= ev; dy++) for (int dx = 0; dx <= e; dx++) {
+                uint8_t& o = b[(y + dy) * bw + x + dx];
+                if (v > o) o = v;
+            }
         }
-        g.tex = alphaTexture(b, bw, h);
-        g.w = bw; g.h = h; g.xoff = x0; g.yoff = y0;
+        g.tex = alphaTexture(b, bw, bh);
+        g.w = bw; g.h = bh; g.xoff = x0; g.yoff = y0 - ev / 2;
     }
     return glyphs[key] = g;
 }
@@ -231,12 +287,11 @@ int text(int x, int y, const std::string& s, int size, Color c, bool bold, Align
     if (al == Align::Center) x -= w / 2; else if (al == Align::Right) x -= w;
     float px = (float)x;
     int base = y + (int)std::lround(size * ascentRatio);
+    const uint32_t mod = premul(c);
     for (size_t i = 0; i < s.size();) {
         Glyph& g = glyph(u::utf8Next(s, i), size, bold);
         if (g.tex) {
-            setColor(g.tex, c);
-            SDL_Rect d{(int)std::lround(px) + g.xoff, base + g.yoff, g.w, g.h};
-            SDL_RenderCopy(R, g.tex, nullptr, &d);
+            blit(g.tex, (int)std::lround(px) + g.xoff, base + g.yoff, mod);
         }
         px += g.adv;
     }
@@ -294,44 +349,33 @@ int textWrap(int x, int y, int w, const std::string& s, int size, Color c, int m
 
 // ------------------------------------------------------------------ images
 
-void image(SDL_Texture* t, int x, int y, int w, int h, float alpha) {
-    if (!t) return;
-    SDL_SetTextureColorMod(t, 255, 255, 255);
-    SDL_SetTextureAlphaMod(t, (uint8_t)(alpha * 255));
-    SDL_Rect d{x, y, w, h};
-    SDL_RenderCopy(R, t, nullptr, &d);
+void image(const Tex* t, int x, int y, int w, int h, float alpha) {
+    if (!t || w <= 0 || h <= 0) return;
+    const uint32_t a = (uint32_t)(std::max(0.f, std::min(1.f, alpha)) * 255), mod = a * 0x01010101u;
+    if (w == t->w && h == t->h) { blit(t, x, y, mod); return; }
+    // taille différente (rare : les images sont préparées à la taille exacte) : au plus proche
+    int x0 = std::max(x, cx0), x1 = std::min(x + w, cx1);
+    if (x0 >= x1 || !a) return;
+    std::vector<uint32_t> row(x1 - x0);
+    for (int r = std::max(y, cy0); r < std::min(y + h, cy1); r++) {
+        const uint32_t* s = &t->px[(size_t)((int64_t)(r - y) * t->h / h) * t->w];
+        for (int i = x0; i < x1; i++) row[i - x0] = s[(int64_t)(i - x) * t->w / w];
+        blendRow(scr + (size_t)r * pitch + x0, row.data(), x1 - x0, mod);
+    }
 }
 
-void imageCover(SDL_Texture* t, int x, int y, int w, int h, float alpha, float focusY) {
-    if (!t) return;
-    int tw, th;
-    SDL_QueryTexture(t, nullptr, nullptr, &tw, &th);
-    float s = std::max((float)w / tw, (float)h / th);
-    int sw = (int)(w / s), sh = (int)(h / s);
-    SDL_Rect src{(tw - sw) / 2, (int)((th - sh) * focusY), sw, sh};
-    SDL_Rect d{x, y, w, h};
-    SDL_SetTextureColorMod(t, 255, 255, 255);
-    SDL_SetTextureAlphaMod(t, (uint8_t)(alpha * 255));
-    SDL_RenderCopy(R, t, &src, &d);
+void imageRegion(const Tex* t, int x, int y, int w, int h) {
+    if (x < 0 || y < 0) return;
+    blit(t, x, y, 0xFFFFFFFFu, x, y, w, h);
 }
 
-SDL_Texture* loadImageFile(const std::string& path, int maxW, int roundPct) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return nullptr;
-    std::stringstream ss; ss << f.rdbuf();
-    img::Pixels p;
-    if (!img::decode(ss.str(), p)) return nullptr;
-    if (maxW > 0 && p.w > maxW) img::resize(p, maxW, p.h * maxW / p.w);
-    if (roundPct > 0) img::roundCorners(p, p.w * roundPct / 100);
-    return textureFromRGBA(p.px.data(), p.w, p.h);
-}
+void mask(const Tex* t, int x, int y, Color c) { blit(t, x, y, premul(c)); }
 
 void clip(int x, int y, int w, int h) {
     // toujours à l'intérieur de l'écran
-    int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(W, x + w), y1 = std::min(H, y + h);
-    SDL_Rect r{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
-    SDL_RenderSetClipRect(R, &r);
+    cx0 = std::max(0, x); cy0 = std::max(0, y);
+    cx1 = std::max(cx0, std::min(W, x + w)); cy1 = std::max(cy0, std::min(H, y + h));
 }
-void unclip() { SDL_RenderSetClipRect(R, nullptr); }
+void unclip() { cx0 = cy0 = 0; cx1 = W; cy1 = H; }
 
 } // namespace gfx

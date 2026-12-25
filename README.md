@@ -1,63 +1,173 @@
-# Arasaka
+<p align="center"><img src="docs/images/banniere.jpg" alt="Arasaka : films, séries et animés en français, sur téléphone, Android TV et PS4" width="100%"></p>
 
-Catalogue de films, séries et animés en français, pour **Android TV**, **téléphone Android** et **PS4** (homebrew).
-L'app lit les pages d'un site de streaming DLE (adresse détectée automatiquement) et d'Anime-Sama pour les animés, et présente
-le contenu dans une interface pensée pour la télécommande ou la manette.
+<p align="center">
+  <a href="https://github.com/eqy6/Arasaka-Stream/releases/latest"><img alt="Télécharger pour téléphone et TV" src="https://img.shields.io/badge/T%C3%A9l%C3%A9phone%20et%20TV-T%C3%A9l%C3%A9charger-e8101a?style=for-the-badge"></a>
+  <a href="https://github.com/eqy6/Arasaka-Stream/releases/tag/ps4-v2.0.8"><img alt="Télécharger pour PS4" src="https://img.shields.io/badge/PS4-T%C3%A9l%C3%A9charger-e8101a?style=for-the-badge"></a>
+  <a href="https://github.com/iHaiDeeZ/OrbisWeb/releases/latest"><img alt="Télécharger OrbisWeb, nécessaire sur PS4" src="https://img.shields.io/badge/OrbisWeb-n%C3%A9cessaire%20sur%20PS4-2b2523?style=for-the-badge"></a>
+</p>
 
-> Projet personnel. L'app n'héberge ni ne fournit aucun contenu : elle affiche des pages publiques et ouvre leurs
-> lecteurs. Chacun est responsable de l'usage qu'il en fait selon la loi de son pays.
+Arasaka rassemble des films, des séries et des animés en français dans une seule app, pensée pour le doigt, la télécommande ou la manette.
 
-## Fonctionnalités
+**Installer :** [téléphone](#téléphone) · [Android TV](#android-tv) · [PS4](#ps4) · [regarder sur PS4](#regarder-un-film-ou-un-animé) · [OrbisWeb plante sur PS4](#orbisweb-plante-au-lancement-ce-34878-0)
 
-- Profils (« Qui regarde ? »), avatars, langue par défaut VF / VOSTFR.
-- Accueil avec bandeau « À la une », rangées, Reprendre, Ma liste, épisodes vus.
-- Films, séries, animés, genres, recherche sur les deux sites, films vus.
-- Présence Discord (facultative) : titre, épisode et affiche. Le SDK Discord n'est pas dans le dépôt : sans
-  `app/libs/discord_partner_sdk.aar`, l'app se compile sans la présence.
-- Fiches : synopsis, infos, lecteurs, saisons, épisodes par langue.
-- Adresse du site détectée automatiquement au lancement (le domaine change souvent).
-- **Android** : lecteur intégré (WebView) avec bloqueur de pubs et de redirections.
-- **PS4** : interface native en C++/SDL2 ; la lecture s'ouvre dans le navigateur de la console (intégré à l'app).
+> Projet personnel. L'app n'héberge et ne fournit aucun contenu : elle affiche des pages publiques et ouvre leurs lecteurs. Chacun est responsable de l'usage qu'il en fait selon la loi de son pays.
 
-## Android (TV et téléphone)
+## Ce que fait l'app
 
-Kotlin + Jetpack Compose. Deux APK séparés grâce aux saveurs Gradle `tv` et `mobile`.
+- **Profils** : chacun a son avatar, sa langue (VF ou VOSTFR), sa liste et ses reprises.
+- **Catalogue** : films, séries, animés, genres et recherche.
+- **Suivi** : « Reprendre », épisodes et films déjà vus.
+- **Mises à jour** : l'app vérifie au lancement s'il y a une nouvelle version.
 
-Prérequis : JDK 25, Android SDK (plateforme 37), Gradle via le wrapper.
+| | Téléphone | Android TV | PS4 |
+|---|---|---|---|
+| Commande | tactile | télécommande | manette |
+| Lecture | dans l'app | dans l'app | dans OrbisWeb |
+| Blocage des pubs | dans l'app | dans l'app | par OrbisWeb |
+| Il faut | Android 9 ou plus | Android 9 ou plus | PS4 avec GoldHEN |
+
+<p align="center"><img src="docs/images/ps4-profils.jpg" alt="Écran « Qui regarde ? » sur PS4" width="80%"></p>
+
+## Téléphone
+
+1. Télécharge **Arasaka-Mobile** (`.apk`) dans la [dernière version](https://github.com/eqy6/Arasaka-Stream/releases/latest).
+2. Ouvre le fichier. Si Android le demande, autorise ton navigateur à installer des applications.
+3. Appuie sur **Installer**.
+
+## Android TV
+
+Il te faut une clé USB et un explorateur de fichiers sur la TV.
+
+1. Sur un PC ou un téléphone, télécharge **Arasaka-TV** (`.apk`) dans la [dernière version](https://github.com/eqy6/Arasaka-Stream/releases/latest).
+2. Copie le fichier sur la clé USB, puis branche-la sur la TV.
+3. Sur la TV, ouvre le Play Store et installe un explorateur de fichiers, par exemple **X-plore File Manager**.
+4. Ouvre-le, va sur la clé USB et choisis le fichier Arasaka.
+5. La TV bloque la première installation : ouvre les réglages proposés et autorise **l'explorateur de fichiers** à installer des applications. Reviens ensuite sur le fichier et installe-le.
+6. À la première mise à jour, la TV demande la même autorisation pour **Arasaka** : accepte-la aussi. Tu n'auras plus besoin de la clé USB.
+
+Si la TV n'ouvre pas les réglages toute seule, cherche « Sources inconnues » ou « Installer des applis inconnues » dans ses paramètres. L'endroit change selon la marque.
+
+## PS4
+
+### Ce qu'il faut
+
+- Une PS4 jailbreakée avec **GoldHEN** lancé.
+- Une clé USB en **exFAT**.
+- **Arasaka** : [`Arasaka-PS4-v2.0.8.pkg`](https://github.com/eqy6/Arasaka-Stream/releases/tag/ps4-v2.0.8).
+- **OrbisWeb** : le fichier `.pkg` de sa [dernière version](https://github.com/iHaiDeeZ/OrbisWeb/releases/latest) (environ 630 Mo).
+
+[OrbisWeb](https://github.com/iHaiDeeZ/OrbisWeb) est un navigateur gratuit pour PS4, fait par iHaiDeeZ. Arasaka s'en sert pour lire les vidéos et bloquer les pubs.
+
+### Installer
+
+1. Copie les deux fichiers `.pkg` à la racine de la clé USB, sans les mettre dans un dossier.
+2. Branche la clé sur la PS4 et lance GoldHEN.
+3. Dans les réglages de la PS4, ouvre **Debug Settings**, puis **Game**, puis **Package Installer**.
+4. Installe **OrbisWeb**, puis **Arasaka**.
+5. Lance **OrbisWeb** une fois depuis l'écran d'accueil pour vérifier qu'il s'ouvre.
+   - Il s'ouvre : ferme-le et continue.
+   - Il plante avec l'erreur **CE-34878-0** : va tout en bas, à [OrbisWeb plante au lancement](#orbisweb-plante-au-lancement-ce-34878-0), puis reviens ici.
+6. Ouvre **Arasaka**, crée ton profil et lance un film.
+
+### Regarder un film ou un animé
+
+Choisis un titre, puis un lecteur. Arasaka se ferme et la vidéo s'ouvre dans OrbisWeb.
+
+**La toute première fois**, OrbisWeb prépare son bloqueur de pubs. Ça prend quelques minutes : laisse-le ouvert, la vidéo démarre ensuite toute seule.
+
+**Avec un lecteur du site** (Lecteur 1, Lecteur 2…)
+
+1. Ne touche à rien et attends : la vidéo se lance toute seule, en plein écran.
+2. Si elle ne se lance pas, reviens dans Arasaka et choisis un autre lecteur.
+
+**Avec le lecteur 1080p**
+
+1. Appuie sur **Lire maintenant**.
+2. Une page de pub s'ouvre. C'est normal : elle se ferme toute seule après environ 4 secondes. Si elle reste ouverte, ferme-la à la main.
+3. De retour sur la page du film, lance la vidéo.
+4. Vérifie la qualité : en haut à droite, ouvre **Lecteur** et choisis le lecteur **1080p**.
+
+> [!WARNING]
+> Ne choisis ni **4K** ni **Maximum**. Certains films sont proposés en 4K, et OrbisWeb rame énormément avec.
+
+**Mettre en plein écran**
+
+- Avec les lecteurs du site, c'est automatique.
+- Avec le lecteur 1080p, appuie sur **Croix** sur la vidéo. Si ça ne suffit pas, utilise le bouton plein écran du lecteur, en général en bas à droite.
+
+**Quitter OrbisWeb** : appuie sur **OPTIONS**, puis **Fermer l'application**. Passer directement à une autre app peut le faire planter.
+
+### Mettre à jour
+
+Arasaka vérifie à chaque lancement s'il y a une nouvelle version. Tu peux aussi le faire dans **Réglages > Version et mises à jour**.
+
+L'app télécharge la mise à jour, demande à la PS4 de l'installer et se ferme. Si la PS4 refuse, le fichier est déjà sur la console, dans `/data/pkg` : installe-le avec le Package Installer de GoldHEN, en réglant sa source sur le disque interne. Pas besoin de clé USB.
+
+## Compiler le projet
+
+<details>
+<summary>Android</summary>
+
+Kotlin et Jetpack Compose. Il faut le JDK 25 et le SDK Android (plateforme 37).
 
 ```powershell
 .\gradlew.bat assembleTvRelease assembleMobileRelease
+.\gradlew.bat testTvDebugUnitTest
 ```
 
-- TV : `app/build/outputs/apk/tv/release/app-tv-release.apk` (paquet `com.tvstream.app`)
-- Téléphone : `app/build/outputs/apk/mobile/release/app-mobile-release.apk` (paquet `com.tvstream.app.mobile`)
+La présence Discord est facultative : sans `app/libs/discord_partner_sdk.aar`, l'app se compile sans elle.
 
-Tests : `.\gradlew.bat testTvDebugUnitTest`
+</details>
 
-## PS4 (homebrew, console jailbreakée avec GoldHEN)
+<details>
+<summary>PS4</summary>
 
-Code dans `ps4/` : C++17, SDL2 (rendu logiciel), stb_image / stb_truetype, libSceHttp.
+C++17 et SDL2, dans le dossier `ps4/`. Il faut un dossier `ps4-dev` à côté du projet, avec :
 
-Prérequis, dans un dossier `ps4-dev` placé **à côté** du dossier du projet (ou indiqué par la variable `PS4_DEV`) :
+- [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.4 dans `ps4-dev/OpenOrbis/PS4Toolchain`
+- LLVM 18 dans `ps4-dev/LLVM`
+- .NET, pour `PkgTool`
 
-- [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain) v0.5.4 (llvm-18) → `ps4-dev/OpenOrbis/PS4Toolchain`
-- LLVM 18 → `ps4-dev/LLVM`
-- .NET (n'importe quelle version récente) pour `PkgTool`
-
-```bash
-cd ps4
-bash build_ps4.sh          # → ps4/build/ps4/Arasaka.pkg
+```powershell
+pwsh ps4\build_ps4.ps1
 ```
 
-Installer le `.pkg` avec le Package Installer de GoldHEN.
+Le fichier obtenu est `ps4/build/ps4/Arasaka.pkg`.
 
-Version de test sur PC (même code, SDL2 + WinHTTP, Visual Studio) : `ps4\build_pc.bat`, puis lancer
-`build\pc\Arasaka.exe` depuis le dossier `ps4` (flèches, Entrée = Croix, Échap = Rond). `ARASAKA_PS4SIM=1` reproduit
-le rendu logiciel de la PS4.
+</details>
 
-## Licences des éléments tiers
+<details>
+<summary>Licences des éléments tiers</summary>
 
-- `ps4/third_party/stb_*.h` : domaine public / MIT (Sean Barrett).
+- `ps4/third_party/stb_*.h` : domaine public ou MIT (Sean Barrett).
 - `ps4/assets/fonts/Gontserrat-Regular.ttf` : SIL Open Font License (voir `OFL.txt`).
-- Le logo « Arasaka » vient de l'univers Cyberpunk (CD Projekt RED) et les images d'avatars ne sont pas libres de droits :
-  à remplacer avant toute diffusion publique.
+- Images et infos des films : TMDB. Ce produit utilise l'API de TMDB mais n'est ni approuvé ni certifié par TMDB.
+- Le logo « Arasaka » vient de l'univers Cyberpunk (CD Projekt RED). Ce projet n'a aucun lien avec CD Projekt RED. Le logo et les avatars ne sont pas libres de droits.
+
+</details>
+
+## OrbisWeb plante au lancement (CE-34878-0)
+
+**Le problème.** OrbisWeb se ferme tout de suite et la PS4 affiche l'erreur **CE-34878-0**. La cause que nous avons trouvée est un plugin de GoldHEN, `game_language.prx`, qui se charge dans toutes les apps et bloque OrbisWeb. Le bug est [signalé à son auteur](https://github.com/iHaiDeeZ/OrbisWeb/issues/34).
+
+**La solution.** Arasaka peut le régler, sans PC :
+
+1. Ouvre **Arasaka**, puis **Réglages** (l'icône tout à droite de la barre du haut).
+2. Choisis **Réparer OrbisWeb**, puis **Réparer**.
+
+   <img src="docs/images/ps4-reparer-1.png" alt="Ligne « Réparer OrbisWeb » dans les réglages" width="60%">
+
+3. Choisis **Désactiver game_language.prx (conseillé)**.
+
+   <img src="docs/images/ps4-reparer-2.png" alt="Fenêtre qui propose de désactiver game_language.prx" width="60%">
+
+4. Ferme Arasaka et lance **OrbisWeb** depuis l'écran d'accueil. Il doit s'ouvrir.
+5. Dans Arasaka, vérifie que **Réglages > Ouverture des vidéos** est sur **OrbisWeb**.
+
+**À savoir :** ce plugin ne marchera plus dans tes jeux non plus. Une copie de ta liste de plugins est gardée. Pour revenir en arrière : **Réparer OrbisWeb > Réactiver les plugins désactivés**.
+
+**Ça plante encore ?**
+
+- Si d'autres plugins sont proposés, désactive-les aussi : l'un d'eux peut être en cause.
+- Choisis **Réparer OrbisWeb > Voir l'erreur après un plantage**, puis [ouvre un ticket](https://github.com/eqy6/Arasaka-Stream/issues) avec une photo de l'écran.
+- En attendant, choisis **Dans l'app** dans **Ouverture des vidéos**. Les films marchent, mais avec des pubs.

@@ -1,7 +1,10 @@
 // Cadre de l'interface : boutons de la manette, pile d'écrans, barre du haut, boîtes de dialogue.
 #pragma once
 #include "gfx.h"
+#include "images.h"
 #include "site.h"
+#include "update.h"
+#include "webview.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,8 +32,8 @@ public:
     /** Écran sous la barre du haut (onglets) ou plein écran. */
     virtual bool hasTopBar() const { return false; }
     virtual int tabIndex() const { return -1; }
-    /** Dégradé sous la barre du haut (seulement si du contenu défile dessous, ex. accueil). */
-    virtual bool topBarFade() const { return false; }
+    /** Couleurs de l'écran (celles de sa grande image). */
+    virtual img::Tint tint() const { return {}; }
 };
 
 namespace app {
@@ -40,13 +43,19 @@ void replaceAll(std::unique_ptr<Screen> s);
 void openTab(int i);
 void invalidate();
 void toast(const std::string& msg, float seconds = 3.f);
-/** Ouvre une URL dans le navigateur de la console. */
-void openInBrowser(const std::string& url, const std::string& what);
+/** Lance une vidéo (ou une page) dans le navigateur choisi dans les réglages (intégré par défaut). */
+void play(const web::Job& job);
+/** Ferme l'app après ce délai. */
+void leaveSoon(float seconds);
+/** Propose d'installer la dernière version (fenêtre). say : où écrire l'avancement (nul : en bas de l'écran). */
+void offerUpdate(const update::Release& r, std::function<void(const std::string&)> say = nullptr);
 void keyboard(const std::string& title, const std::string& initial, std::function<void(const std::string&)> onDone, bool url = false);
-void menu(const std::string& title, const std::vector<std::string>& items, std::function<void(int)> onPick);
+void menu(const std::string& title, const std::vector<std::string>& items, std::function<void(int)> onPick, const std::string& note = "");
 bool topBarFocused();
 void focusTopBar(bool f);
 float time();
+/** 0 → 1 (adouci) juste après chaque appui : anime l'élément qui vient de recevoir le focus. */
+float focusT();
 /** « Boîte noire » : dernière étape notée sur disque ; si l'app plante, elle est affichée au lancement suivant. */
 void crumb(const std::string& step);
 /** Pareil pour les tâches réseau (fichier séparé) : « fini » quand la tâche se termine. */
@@ -56,19 +65,35 @@ void crumbTask(const std::string& step);
 // ------------------------------------------------------------------ éléments réutilisables
 
 namespace ui {
-constexpr int TOPBAR_H = 110;
+constexpr int TOPBAR_H = 150;
+constexpr int CHIP_H = 72;
 constexpr int MARGIN = 80;
 
-/** Fond de page ; glow = halo rouge en haut (texture précalculée, simple copie). */
-void background(bool glow = false);
+/** Fond de page avec halo (texture précalculée, simple copie). */
+void background();
 void backgroundRegion(int x, int y, int w, int h);
-/** Bouton « pastille » ; retourne sa largeur. */
-int chip(int x, int y, const std::string& label, bool focused, bool selected = false, int h = 58, int size = 24, int minW = 0);
-int chipWidth(const std::string& label, int size = 24, int h = 58, int minW = 0);
+/** Le contenu s'efface en passant sous la barre du haut : fond à halo, ou couleur unie de l'écran. */
+void topFade(bool halo);
+/** Icônes dessinées : loupe 'f', réglages 'g', lecture 'p', étoile '*', coche 'v', plus '+', flèche '>'. */
+void icon(char k, int cx, int cy, int size, Color c);
+/** Bouton « pastille » (icône facultative à gauche) ; retourne sa largeur. */
+int chip(int x, int y, const std::string& label, bool focused, bool selected = false, char ico = 0, int h = CHIP_H, int size = 27, int minW = 0);
+int chipWidth(const std::string& label, char ico = 0, int h = CHIP_H, int size = 27, int minW = 0);
+/** Image à sa place (cadre discret pendant le chargement, puis fondu). false = pas encore là. */
+bool picture(const std::string& url, const img::Spec& s, int x, int y, float alpha = 1.f);
+/** Affiche nette de TMDB, sinon celle du site ; vide tant qu'on cherche. */
+std::string posterUrl(const MediaItem& it, bool large = false);
+std::string wideUrl(const MediaItem& it, const std::string& size);
+/** Tuile image (mosaïque, « à suivre ») : titre par-dessus si l'image est large. */
+void tile(int x, int y, const img::Spec& s, const MediaItem& it, bool focused, bool badges = true);
+/** Note, année, genres… sur une ligne. */
+void infoLine(int x, int y, double rating, const std::vector<std::string>& infos, int maxW, float alpha = 1.f);
+void sectionTitle(int x, int y, const std::string& t, const std::string& count = "");
 void badge(int x, int y, const std::string& b);
 int badgeWidth(const std::string& b);
-/** Carte affiche (titre dessous). */
-void card(int x, int y, int w, int h, const MediaItem& it, bool focused, float progress = -1.f);
+void seenBadge(int right, int y);
+/** Carte affiche 220×330 (titre dessous). */
+void card(int x, int y, const MediaItem& it, bool focused);
 void focusRing(int x, int y, int w, int h, int r = 14);
 void spinner(int cx, int cy, int r = 26);
 void avatar(int x, int y, int size, int index, bool focused = false);

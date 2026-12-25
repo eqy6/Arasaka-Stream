@@ -69,7 +69,7 @@ bool rawRequest(const std::string& method, const std::string& url, const Headers
             int n = sceHttpReadData(req, buf.data(), (uint32_t)buf.size());
             if (n <= 0) break;
             respBody.append(buf.data(), n);
-            if (respBody.size() > 20 * 1024 * 1024) break;
+            if (respBody.size() > 64 * 1024 * 1024) break;
         }
         ok = true;
     } else { char b[32]; snprintf(b, 32, "send 0x%08X", ret); err = b; }

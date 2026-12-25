@@ -23,6 +23,8 @@ void init();
 /** GET (ou POST si postBody non vide) ; suit les redirections ; lève net::Error. */
 Response fetch(const std::string& url, const std::string& referer = "", const std::string& postBody = "",
                bool throwOnHttpError = true);
+/** Requête à une API JSON avec un jeton (sans exception). */
+bool api(const std::string& url, const std::string& bearer, Response& out, std::string& err);
 /** Octets bruts (images). */
 std::string bytes(const std::string& url, const std::string& referer = "");
 /** Comme bytes(), sans exception (fils d'images). */

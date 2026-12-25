@@ -19,15 +19,23 @@ namespace store {
 
 constexpr int AVATAR_COUNT = 12;
 
+/** Dossier des données de l'app (sans « / » final). */
+std::string dataDir();
 void load();
 void save();
 
 // réglages
 extern std::string baseUrl, domainSource, animeBaseUrl;
 extern bool autoDomain;
-extern bool browserInApp;     // vidéos : navigateur intégré (true) ou navigateur séparé de la PS4
+/** Où s'ouvrent les vidéos : navigateur intégré (par-dessus l'app), navigateur séparé de la PS4, ou OrbisWeb. */
+enum Browser { InApp = 0, System = 1, OrbisWeb = 2 };
+extern int browser;
+/** Mise à jour depuis une version où OrbisWeb n'était pas proposé d'office : la question est posée une fois. */
+extern bool askOrbis;
 extern int64_t lastDomainCheck;
 const char* defaultDomainSource();
+/** Nouveau domaine du site : « Ma liste », la reprise et les « vus » suivent. */
+void setBase(const std::string& url);
 
 // profils
 std::vector<Profile>& profiles();
@@ -51,5 +59,8 @@ void markSeen(const std::string& url, const std::string& lang, const std::string
 bool isSeen(const std::string& url, const std::string& lang, const std::string& episode);
 void unmarkSeen(const std::string& url);
 bool filmSeen(const std::string& url);
+/** « Films vus » : titres marqués vus par le profil, du plus récent au plus ancien. */
+void addSeenFilm(const std::string& url, const std::string& title, const std::string& poster);
+std::vector<ListItem> seenFilms();
 
 } // namespace store

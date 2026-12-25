@@ -29,8 +29,8 @@ protected:
     bool loading = false;
     std::string error;
     int tab;
-    int cols = 7, cw = 220, ch = 330, gapX = 28, gapY = 90;   // affiches à leur taille réelle (pas de mise à l'échelle)
-    int headerH = 170;
+    int cols = 7, cw = 220, ch = 330, gapX = 36, gapY = 104;   // affiches à leur taille réelle (pas de mise à l'échelle)
+    int headerH = 160;
 
     int top() const { return (tab >= 0 ? ui::TOPBAR_H : 40) + headerH; }
     int rowOf(int i) const { return i / cols; }
@@ -45,8 +45,8 @@ protected:
     }
     virtual void reachedEnd() {}
     virtual void drawHeader(int y) {
-        gfx::text(ui::MARGIN, y, title, 46, col::Text, true);
-        if (!subtitle.empty()) gfx::text(ui::MARGIN, y + 62, subtitle, 24, col::TextDim);
+        gfx::text(ui::MARGIN, y, title, 54, col::Text, true);
+        if (!subtitle.empty()) gfx::text(ui::MARGIN, y + 70, subtitle, 25, col::TextDim);
     }
     virtual void onSquare(int) {}
     virtual void openItem(const MediaItem& it) { app::push(makeDetail(it.url, it.title, it.poster)); }
@@ -58,7 +58,7 @@ public:
     bool update(float dt) override { return scrollY.step(dt, 11.f); }
 
     void draw() override {
-        ui::background(true);
+        ui::background();
         int t0 = tab >= 0 ? ui::TOPBAR_H : 40;
         int y0 = top() - (int)scrollY.v;
         int gw = cols * cw + (cols - 1) * gapX;
@@ -68,10 +68,10 @@ public:
             int r = i / cols, c = i % cols;
             int x = gx + c * (cw + gapX), y = y0 + r * (ch + gapY);
             if (y > gfx::H || y + ch + gapY < t0) continue;
-            ui::card(x, y, cw, ch, items[i], i == focus && !app::topBarFocused());
+            ui::card(x, y, items[i], i == focus && !app::topBarFocused());
         }
-        ui::backgroundRegion(0, 0, gfx::W, t0 + headerH - 44);   // en-tête opaque (copie du fond)
-        drawHeader(t0 + 30);
+        ui::backgroundRegion(0, 0, gfx::W, t0 + headerH - 26);   // en-tête opaque (copie du fond)
+        drawHeader(t0 + 14);
         if (loading) ui::spinner(gfx::W / 2, items.empty() ? gfx::H / 2 : gfx::H - 60);
         else if (!error.empty() && items.empty()) ui::errorBox(gfx::W / 2 - 600, top() + 40, 1200, error + "\n\nAppuie sur Triangle pour réessayer.");
         else if (items.empty()) gfx::textWrap(gfx::W / 2 - 600, top() + 80, 1200, emptyMsg, 28, col::TextDim, 6, 40, false, Align::Center);
@@ -162,25 +162,33 @@ std::unique_ptr<Screen> makeCategoryTab(int tab, bool series) { return std::make
 // ------------------------------------------------------------------ Ma liste
 
 class WatchListScreen : public GridScreen {
+    bool seen = false;         // « Films vus » au lieu de la liste
 public:
     WatchListScreen() : GridScreen(store::listName(), TAB_LIST) {
-        emptyMsg = "Ta liste est vide pour l'instant.\nSur une fiche, choisis « + Ma liste », ou appuie sur Triangle sur une affiche.";
         refresh();
     }
     void refresh() {
         items.clear();
-        for (auto& l : store::watchList()) items.push_back({l.url, l.title, l.poster, {}, ""});
-        subtitle = items.empty() ? "" : std::to_string(items.size()) + " titres  ·  Carré : retirer";
+        title = seen ? "Films vus" : store::listName();
+        emptyMsg = seen ? "Aucun film marqué comme vu.\nSur la fiche d'un film, choisis « Marquer comme vu »."
+                        : "Ta liste est vide pour l'instant.\nSur une fiche, choisis « Ajouter à ma liste », ou appuie sur Triangle sur une affiche.";
+        for (auto& l : seen ? store::seenFilms() : store::watchList()) items.push_back({l.url, l.title, l.poster, {}, ""});
+        subtitle = std::to_string(items.size()) + (items.size() > 1 ? " titres" : " titre");
         focus = std::min(focus, std::max(0, (int)items.size() - 1));
     }
     void onResume() override { refresh(); }
-    void onSquare(int i) override {
-        if (i >= (int)items.size()) return;
-        store::toggleList(items[i].url, items[i].title, items[i].poster);
-        refresh();
+    void drawHeader(int y) override {
+        GridScreen::drawHeader(y);
+        ui::hints(gfx::W - ui::MARGIN, y + 20, {{'s', seen ? "Ma liste" : "Films vus"}, {'t', "Retirer"}}, Align::Right);
     }
     bool onButton(Btn b) override {
-        if (b == Btn::Triangle && !items.empty()) { onSquare(focus); return true; }
+        if (b == Btn::Square) { seen = !seen; focus = 0; scrollY.snap(0); refresh(); return true; }
+        if (b == Btn::Triangle && !items.empty()) {
+            auto it = items[focus];
+            if (seen) store::unmarkSeen(it.url); else store::toggleList(it.url, it.title, it.poster);
+            refresh();
+            return true;
+        }
         return GridScreen::onButton(b);
     }
 };
@@ -200,26 +208,24 @@ class SearchScreen : public GridScreen {
     }
 public:
     SearchScreen() : GridScreen("Recherche", TAB_SEARCH) {
-        headerH = 250; cols = 7;
+        headerH = 230; cols = 7;
         emptyMsg = "Appuie sur la croix pour écrire ta recherche.\nLes résultats des deux sites (films, séries et animés) s'affichent ensemble.";
     }
     void drawHeader(int y) override {
         int w = 1100, x = (gfx::W - w) / 2;
         bool f = fieldFocus && !app::topBarFocused();
-        gfx::round(x, y + 10, w, 92, 46, f ? col::White : Color(255, 255, 255, 30));
-        if (!f) gfx::roundStroke(x, y + 10, w, 92, 46, 2, Color(255, 255, 255, 50));
+        if (f) ui::focusRing(x, y + 10, w, 92, 46);
+        gfx::round(x, y + 10, w, 92, 46, f ? col::Ivory : Color(255, 255, 255, 36));
         // loupe
-        Color ic = f ? col::Black : col::TextDim;
-        gfx::roundStroke(x + 40, y + 38, 30, 30, 15, 4, ic);
-        gfx::fill(x + 66, y + 64, 14, 5, ic);
+        ui::icon('f', x + 58, y + 56, 42, f ? col::Ink : col::TextDim);
         gfx::textFit(x + 100, y + 38, w - 150, query.empty() ? "Film, série, animé…" : query, 32,
-                     f ? (query.empty() ? Color(90, 90, 90) : col::Black) : (query.empty() ? col::TextDim : col::Text), !query.empty());
+                     f ? (query.empty() ? Color(90, 84, 78) : col::Ink) : (query.empty() ? col::TextDim : col::Text), !query.empty());
         if (!indexInfo.empty() && !query.empty())
             ui::hints(gfx::W / 2, y + 122, {{'s', std::to_string(items.size()) + " résultats  ·  " + indexInfo + " films et séries connus" +
-                                                  (indexLoading ? " (catalogue en cours de chargement)" : "") + "  ·  recherche dans le navigateur"}}, Align::Center);
+                                                  (indexLoading ? " (catalogue en cours de chargement)" : "") + "  ·  chercher sur le site"}}, Align::Center);
         else if (mainFailed && !query.empty())
             ui::hints(gfx::W / 2, y + 122, {{'s', (items.empty() ? std::string("Pas de résultat ici") : std::to_string(items.size()) + " résultats (animés)") +
-                                                  "  ·  chercher les films et séries dans le navigateur"}}, Align::Center);
+                                                  "  ·  chercher les films et séries sur le site"}}, Align::Center);
         else if (!items.empty()) gfx::text(gfx::W / 2, y + 128, std::to_string(items.size()) + " résultats", 24, col::TextDim, false, Align::Center);
     }
     void run() {
@@ -237,15 +243,15 @@ public:
                 indexLoading = !indexInfo.empty() && indexInfo.back() == '+';
                 if (indexLoading) indexInfo.pop_back();
                 mainFailed = !data->title.empty() && indexInfo.empty();
-                emptyMsg = mainFailed ? "Le site des films et séries n'a pas répondu à la recherche.\nAppuie sur Carré pour la lancer dans le navigateur de la PS4."
-                                      : !indexInfo.empty() ? "Aucun résultat pour « " + query + " » parmi les " + indexInfo + " titres déjà connus.\nAppuie sur Carré pour chercher sur tout le site dans le navigateur de la PS4."
+                emptyMsg = mainFailed ? "Le site des films et séries n'a pas répondu à la recherche.\nAppuie sur Carré pour la lancer sur le site, dans le navigateur."
+                                      : !indexInfo.empty() ? "Aucun résultat pour « " + query + " » parmi les " + indexInfo + " titres déjà connus.\nAppuie sur Carré pour chercher sur le site, dans le navigateur."
                                       : "Aucun résultat pour « " + query + " ».";
                 if (!items.empty()) fieldFocus = false;
             }));
     }
     void reload() override { run(); }
     bool onButton(Btn b) override {
-        if (b == Btn::Square && (mainFailed || !indexInfo.empty()) && !query.empty()) { app::openInBrowser(browserSearchUrl(), "la recherche"); return true; }
+        if (b == Btn::Square && (mainFailed || !indexInfo.empty()) && !query.empty()) { web::Job j; j.page = browserSearchUrl(); j.title = "Recherche"; app::play(j); return true; }
         if (fieldFocus) {
             if (b == Btn::Ok) { app::keyboard("Rechercher", query, [this](const std::string& v) { query = u::trim(v); run(); }); return true; }
             if (b == Btn::Down && !items.empty()) { fieldFocus = false; return true; }
@@ -302,8 +308,8 @@ public:
             for (auto& l : v) {
                 std::string key = u::fold(l.title);
                 if (!seen.insert(key).second) continue;
-                int w = ui::chipWidth(l.title, 26, 64, 180);
-                if (x + w > gfx::W - ui::MARGIN) { x = ui::MARGIN; y += 86; }
+                int w = ui::chipWidth(l.title, 0, 68, 26, 180);
+                if (x + w > gfx::W - ui::MARGIN) { x = ui::MARGIN; y += 90; }
                 chips.push_back({l, x, y, w, k});
                 x += w + 20;
             }
@@ -314,17 +320,18 @@ public:
         contentH = y;
     }
     void draw() override {
-        ui::background(true);
-        int oy = ui::TOPBAR_H + 40 - (int)scrollY.v;
-        gfx::text(ui::MARGIN, oy, "Genres", 46, col::Text, true);
-        oy += 90;
+        ui::background();
+        int oy = ui::TOPBAR_H + 14 - (int)scrollY.v;
+        gfx::text(ui::MARGIN, oy, "Genres", 54, col::Text, true);
+        oy += 100;
         if (loading) { ui::spinner(gfx::W / 2, gfx::H / 2); return; }
         if (!error.empty()) { ui::errorBox(gfx::W / 2 - 600, 320, 1200, error); return; }
-        for (auto& bt : blockTitles) gfx::text(ui::MARGIN, oy + bt.second, bt.first, 30, col::TextDim, true);
+        for (auto& bt : blockTitles) ui::sectionTitle(ui::MARGIN, oy + bt.second, bt.first);
         for (int i = 0; i < (int)chips.size(); i++) {
             auto& c = chips[i];
-            ui::chip(c.x, oy + c.y, c.link.title, i == focus && !app::topBarFocused(), false, 64, 26, 180);
+            ui::chip(c.x, oy + c.y, c.link.title, i == focus && !app::topBarFocused(), false, 0, 68, 26, 180);
         }
+        if (scrollY.v > 8) ui::topFade(true);
     }
     int nearestIn(int y, int x) {
         int best = -1, bd = 1 << 30;
@@ -367,6 +374,40 @@ public:
 
 std::unique_ptr<Screen> makeGenres() { return std::make_unique<GenresScreen>(); }
 
+// ------------------------------------------------------------------ Journal d'OrbisWeb
+
+class ReportScreen : public Screen {
+    std::vector<std::string> lines;
+    int first = 0;
+    static constexpr int SHOWN = 27;
+public:
+    ReportScreen() {
+        // coupé à largeur fixe : adresses et chemins n'ont pas d'espaces
+        for (auto& l : u::split(web::report(), '\n')) {
+            size_t i = 0;
+            do { lines.push_back(l.substr(i, 130)); i += 130; } while (i < l.size());
+        }
+    }
+    void draw() override {
+        ui::background();
+        gfx::text(ui::MARGIN, 40, "Erreur d'OrbisWeb", 46, col::Text, true);
+        ui::hints(gfx::W - ui::MARGIN, 56, {{'x', "Page suivante"}, {'o', "Retour"}}, Align::Right);
+        for (int i = 0; i < SHOWN && first + i < (int)lines.size(); i++) {
+            auto& l = lines[first + i];
+            bool head = u::startsWith(l, "## ");
+            gfx::textFit(ui::MARGIN, 124 + i * 34, gfx::W - 2 * ui::MARGIN, head ? l.substr(3) : l, 23, head ? col::Accent : col::Text, head);
+        }
+    }
+    bool onButton(Btn b) override {
+        int last = std::max(0, (int)lines.size() - SHOWN);
+        if (b == Btn::Down) first = std::min(last, first + 3);
+        else if (b == Btn::Up) first = std::max(0, first - 3);
+        else if (b == Btn::Ok) first = first >= last ? 0 : std::min(last, first + SHOWN);
+        else return false;
+        return true;
+    }
+};
+
 // ------------------------------------------------------------------ Réglages
 
 class SettingsScreen : public Screen {
@@ -382,33 +423,34 @@ class SettingsScreen : public Screen {
             {"Site des animés", store::animeBaseUrl},
             {"Changer de profil", store::current() ? store::current()->name : ""},
             {"Vider le cache", "Recharge les pages du site"},
-            {"Ouverture des vidéos", store::browserInApp ? "Dans l'app (navigateur intégré, expérimental)" : "Navigateur séparé de la PS4"},
-            {"Bloquer les pubs du navigateur", "DNS AdGuard : la marche à suivre"},
+            {"Ouverture des vidéos", store::browser == store::OrbisWeb ? "OrbisWeb (sans pubs)" : store::browser == store::System ? "Navigateur séparé de la PS4" : "Dans l'app (avec des pubs)"},
+            {"Réparer OrbisWeb", "S'il plante au lancement"},
             {"Catalogue pour la recherche", std::to_string(repo::indexSize()) + " titres" + (repo::indexComplete() ? " (complet)" : " (chargement en fond)")},
-            {"À propos", "Arasaka PS4 · version 1.0"},
+            {"Version et mises à jour", std::string("Arasaka PS4 ") + update::VERSION + " · appuie pour vérifier"},
         };
     }
 public:
     bool hasTopBar() const override { return true; }
     int tabIndex() const override { return TAB_SETTINGS; }
     void draw() override {
-        ui::background(true);
+        ui::background();
         // deux colonnes : la liste à gauche, les explications à droite (toujours visibles)
         int x = ui::MARGIN, w = 980, y = ui::TOPBAR_H + 30;
-        gfx::text(x, y, "Réglages", 46, col::Text, true);
-        y += 80;
+        gfx::text(x, y - 16, "Réglages", 54, col::Text, true);
+        y += 70;
         auto its = items();
         for (int i = 0; i < (int)its.size(); i++) {
             bool f = i == sel && !app::topBarFocused();
-            gfx::round(x, y, w, 80, 20, f ? col::White : col::Surface);
-            gfx::text(x + 36, y + 11, its[i].label, 25, f ? col::Black : col::Text, true);
-            gfx::textFit(x + 36, y + 47, w - 72, its[i].value, 20, f ? Color(70, 70, 70) : col::TextDim);
-            y += 90;
+            if (f) ui::focusRing(x, y, w, 80, 28);
+            gfx::round(x, y, w, 80, 28, f ? col::Ivory : Color(255, 255, 255, 20));
+            gfx::text(x + 36, y + 11, its[i].label, 25, f ? col::Ink : col::Text, true);
+            gfx::textFit(x + 36, y + 46, w - 72, its[i].value, 21, f ? Color(90, 82, 76) : col::TextDim);
+            y += 92;
         }
         int px = x + w + 50, pw = gfx::W - px - ui::MARGIN, py = ui::TOPBAR_H + 110;
         if (!status.empty()) {
             int ph = gfx::lineCount(pw - 64, status, 24) * 36 + 64;
-            gfx::round(px, py, pw, ph, 24, col::Surface);
+            gfx::round(px, py, pw, ph, 32, Color(255, 255, 255, 20));
             gfx::textWrap(px + 32, py + 30, pw - 64, status, 24, col::Text, 20, 36);
         }
         if (busy) ui::spinner(px + 40, py - 40, 20);
@@ -424,12 +466,55 @@ public:
                 busy = false;
                 if (res->empty()) { status = "Échec : " + *err; return; }
                 bool changed = u::trimEnd(*res, "/") != u::trimEnd(store::baseUrl, "/");
-                store::baseUrl = *res;
+                store::setBase(*res);
                 store::lastDomainCheck = u::nowMs();
                 store::save();
                 repo::clearCache();
                 status = changed ? "Nouvelle adresse trouvée : " + *res : "L'adresse n'a pas changé : " + *res;
             }));
+    }
+    static std::string fileName(const std::string& p) { return p.substr(p.find_last_of('/') + 1); }
+    static constexpr const char* TRY_IT = "Ferme Arasaka et lance OrbisWeb depuis l'écran d'accueil. S'il s'ouvre, choisis-le dans « Ouverture des vidéos ».";
+
+    void repairMenu() {
+        std::vector<std::string> names = {"Réparer", "Voir l'erreur après un plantage", "Essai sans puce graphique"};
+        if (!web::orbisPlugins(true).empty()) names.push_back("Réactiver les plugins désactivés");
+        app::menu("Réparer OrbisWeb", names, [this](int k) {
+            if (k == 0) repair();
+            else if (k == 1) app::push(std::make_unique<ReportScreen>());
+            else if (k == 2) status = web::setSafeMode(true) ? std::string("L'essai est prêt. ") + TRY_IT + "\nPour annuler l'essai : « Réparer »."
+                                                             : "Impossible d'écrire dans le dossier d'OrbisWeb (/data/Wisp).";
+            else if (k == 3) {
+                std::string err;
+                status = web::switchPlugins({}, err) ? "Les plugins sont réactivés. OrbisWeb risque de planter à nouveau." : "Échec : " + err + ".";
+            }
+        });
+    }
+    /** Cause connue du plantage au lancement : un plugin GoldHEN chargé dans toutes les apps. */
+    void repair() {
+        auto all = web::orbisPlugins();
+        if (all.empty()) {
+            status = web::setSafeMode(false) ? std::string("Aucun plugin GoldHEN ne se charge dans OrbisWeb, et ses réglages sont normaux. ") + TRY_IT +
+                                                   "\nS'il plante encore, la cause est ailleurs : choisis « Voir l'erreur »."
+                                             : "Impossible d'écrire dans le dossier d'OrbisWeb (/data/Wisp).";
+            return;
+        }
+        std::vector<std::string> known, names, labels;
+        for (auto& p : all) { names.push_back(fileName(p)); if (u::lower(fileName(p)) == "game_language.prx") known.push_back(p); }
+        std::vector<std::vector<std::string>> picks;
+        if (!known.empty()) { picks.push_back(known); labels.push_back("Désactiver game_language.prx (conseillé)"); }
+        if (known.size() != all.size()) { picks.push_back(all); labels.push_back(all.size() == 1 ? "Désactiver ce plugin" : "Désactiver les " + std::to_string(all.size()) + " plugins"); }
+        labels.push_back("Annuler");
+        if (names.size() > 6) { names.resize(6); names.push_back("…"); }
+        app::menu("Désactiver un plugin GoldHEN ?", labels, [this, picks](int k) {
+            if (k < 0 || k >= (int)picks.size()) return;
+            std::string err;
+            if (!web::switchPlugins(picks[k], err)) { status = "Échec : " + err + "."; return; }
+            web::setSafeMode(false);
+            status = std::string("C'est réparé de ce côté. ") + TRY_IT + "\nPour revenir en arrière : « Réactiver les plugins désactivés ».";
+        }, "Chargé dans toutes les apps, OrbisWeb compris : " + u::join(names, ", ") + ".\n" +
+           (known.empty() ? "Un plugin peut faire planter OrbisWeb au lancement." : "game_language.prx fait planter OrbisWeb au lancement.") +
+           " Une fois désactivé, il ne marchera plus dans tes jeux non plus. Une copie de ta liste est gardée.");
     }
     bool onButton(Btn b) override {
         int n = (int)items().size();
@@ -444,7 +529,7 @@ public:
                             else if (k == 1) app::keyboard("Adresse du site (ex. flemmix.bio)", store::baseUrl, [this](const std::string& v) {
                                 std::string nb = u::normalizeBase(v);
                                 if (nb.empty()) return;
-                                store::baseUrl = nb; store::autoDomain = false; store::save(); repo::clearCache();
+                                store::autoDomain = false; store::setBase(nb); repo::clearCache();
                                 status = "Adresse enregistrée. La détection automatique est désactivée.";
                             }, true);
                         });
@@ -459,29 +544,48 @@ public:
                     case 3: app::replaceAll(makeProfiles()); break;
                     case 4: repo::clearCache(); status = "Cache vidé."; break;
                     case 5:
-                        store::browserInApp = !store::browserInApp; store::save();
-                        status = store::browserInApp ? "Les vidéos s'ouvriront dans l'app (navigateur intégré, expérimental). Si la console le refuse, l'app repasse toute seule au navigateur de la PS4."
-                                                     : "Les vidéos s'ouvriront dans le navigateur séparé de la PS4 (bouton PS pour revenir).";
+                        app::menu("Ouverture des vidéos", {"OrbisWeb, sans pubs (conseillé)", "Dans l'app (avec des pubs)", "Navigateur séparé de la PS4"}, [this](int i) {
+                            if (i < 0 || i > 2) return;
+                            const int k = i == 0 ? store::OrbisWeb : i == 1 ? store::InApp : store::System;
+                            store::browser = k; store::askOrbis = false; store::save();
+                            status = k == store::InApp ? "Les vidéos s'ouvriront par-dessus l'app. Ferme le navigateur pour revenir ici."
+                                   : k == store::System ? "Les vidéos s'ouvriront dans le navigateur séparé de la PS4 (bouton PS pour revenir)."
+                                   : "Les vidéos s'ouvriront dans OrbisWeb. Vérifie d'abord qu'il s'ouvre sans erreur depuis l'écran d'accueil : "
+                                     "s'il plante, utilise « Réparer OrbisWeb ».";
+                        });
                         break;
                     case 6:
-                        status = "Une app PS4 ne peut pas contenir un navigateur avec bloqueur de pubs. Le plus efficace : un DNS qui bloque les pubs "
-                                 "pour toute la console. Paramètres PS4 → Réseau → Configurer la connexion Internet → Personnalisé → "
-                                 "Adresse IP : Automatique → DHCP : Ne pas spécifier → DNS : Manuel → DNS primaire 94.140.14.14, "
-                                 "DNS secondaire 94.140.15.15 → MTU : Automatique → Proxy : Ne pas utiliser.";
+                        repairMenu();
                         break;
                     case 7:
                         status = "La recherche des films et séries se fait dans le catalogue enregistré sur la console. Il se remplit tout seul en fond "
                                  "(environ une demi-heure la première fois, l'app peut être fermée et reprend où elle en était).";
                         break;
                     case 8:
-                        status = "Catalogue natif PS4 (homebrew). La lecture se fait dans le navigateur de la PS4 : "
-                                 "choisis le lecteur sur la page, puis appuie sur le bouton PS pour revenir à l'app.";
+                        checkUpdate();
                         break;
                 }
                 return true;
             default: return false;
         }
     }
+    void checkUpdate() {
+        if (busy) return;
+        busy = true;
+        status = std::string("Recherche d'une mise à jour…") + ABOUT;
+        auto rel = std::make_shared<update::Release>();
+        auto err = std::make_shared<std::string>();
+        auto found = std::make_shared<bool>(false);
+        task::run([=] { *found = update::check(*rel, *err); }, life.guard([=] {
+            busy = false;
+            status = (*found ? "La version " + rel->version + " est disponible." : !err->empty() ? "Vérification impossible : " + *err + "." : std::string("Tu as la dernière version.")) + ABOUT;
+            auto w = std::weak_ptr<int>(life.token);
+            if (*found) app::offerUpdate(*rel, [this, w](const std::string& m) { if (w.lock()) status = m; });
+        }));
+    }
+    static constexpr const char* ABOUT = "\n\nFilms, séries et animés sur PS4. La lecture se fait sur la page du site.\n"
+                                 "Triangle : ajouter à ma liste. L1 / R1 : changer d'onglet. L2 / R2 : avancer de 10 épisodes.\n"
+                                 "Images et infos : TMDB (ce produit utilise l'API de TMDB mais n'est ni approuvé ni certifié par TMDB).";
 };
 
 std::unique_ptr<Screen> makeSettings() { return std::make_unique<SettingsScreen>(); }

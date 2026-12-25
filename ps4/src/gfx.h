@@ -1,4 +1,5 @@
-// Dessin 2D sur SDL_Renderer en 1920×1080 virtuel : texte (stb_truetype), rectangles arrondis, dégradés, images.
+// Dessin 2D en 1920×1080, directement dans la mémoire de l'écran : texte (stb_truetype), rectangles arrondis, dégradés, images.
+// La SDL de la PS4 est compilée sans optimisation : ses copies d'images sont très lentes, on ne les utilise donc pas.
 #pragma once
 #include <SDL.h>
 #include <string>
@@ -13,10 +14,14 @@ struct Color {
 };
 
 namespace col {
-constexpr Color Bg = Color::hex(0xFF0E1014);
+// Bg et Accent suivent l'image à l'écran (réglés par app.cpp avant chaque image)
+extern Color Bg, Accent;
+constexpr Color BgDef = Color::hex(0xFF121110), MidDef = Color::hex(0xFF2E2A27), AccentDef = Color::hex(0xFFF3DFC4);
+constexpr Color Ivory = Color::hex(0xFFF6EFE6);
+constexpr Color Ink = Color::hex(0xFF191412);
+constexpr Color Seen = Color::hex(0xFF16A34A);
 constexpr Color Surface = Color::hex(0xFF1A1D24);
 constexpr Color SurfaceHi = Color::hex(0xFF262A33);
-constexpr Color Accent = Color::hex(0xFFE50914);
 constexpr Color Text = Color::hex(0xFFF2F3F5);
 constexpr Color TextDim = Color::hex(0xFF9AA0AA);
 constexpr Color White = Color::hex(0xFFFFFFFF);
@@ -31,8 +36,11 @@ namespace gfx {
 
 constexpr int W = 1920, H = 1080;
 
-bool init(SDL_Renderer* r, const std::string& fontPath);
-SDL_Renderer* renderer();
+/** Image prête à dessiner : octets R, V, B, A, couleur déjà multipliée par l'opacité. */
+struct Tex { int w = 0, h = 0; bool opaque = false; std::vector<uint32_t> px; };
+
+/** screen : 1920×1080, 32 bits, octets dans l'ordre R, V, B (SDL_PIXELFORMAT_BGR888, celui de la PS4). */
+bool init(SDL_Surface* screen, const std::string& fontPath);
 
 // --- formes
 void fill(int x, int y, int w, int h, Color c);
@@ -54,11 +62,14 @@ int lineCount(int w, const std::string& s, int size, bool bold = false);
 std::string ellipsize(const std::string& s, int size, int maxW, bool bold = false);
 
 // --- images
-void image(SDL_Texture* t, int x, int y, int w, int h, float alpha = 1.f);
-/** Recadre l'image pour remplir la zone (object-fit: cover). */
-void imageCover(SDL_Texture* t, int x, int y, int w, int h, float alpha = 1.f, float focusY = 0.3f);
-SDL_Texture* textureFromRGBA(const uint8_t* px, int w, int h);
-SDL_Texture* loadImageFile(const std::string& path, int maxW = 0, int roundPct = 0);
+void image(const Tex* t, int x, int y, int w, int h, float alpha = 1.f);
+/** Partie (x, y, w, h) de l'image, dessinée au même endroit de l'écran. */
+void imageRegion(const Tex* t, int x, int y, int w, int h);
+/** Peut être appelée par n'importe quel fil. */
+Tex* textureFromRGBA(const uint8_t* px, int w, int h);
+
+/** Forme blanche, teintée par c. */
+void mask(const Tex* t, int x, int y, Color c);
 
 void clip(int x, int y, int w, int h);
 void unclip();

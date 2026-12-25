@@ -2,9 +2,11 @@
 #include "screens.h"
 #include "images.h"
 #include "store.h"
+#include "tmdb.h"
 #include "net.h"
 #include "util.h"
 #include <memory>
+#include <map>
 #include <cmath>
 #include <algorithm>
 #include <cstdlib>
@@ -43,7 +45,7 @@ void ensureDomain(Life& life, std::function<void()> then, std::function<void(con
         try { *res = repo::resolveDomain(src); } catch (std::exception& e) { *err = e.what(); }
     }, life.guard([res, err, then, fail] {
         if (!res->empty()) {
-            if (u::trimEnd(*res, "/") != u::trimEnd(store::baseUrl, "/")) { store::baseUrl = *res; repo::clearCache(); }
+            if (u::trimEnd(*res, "/") != u::trimEnd(store::baseUrl, "/")) { store::setBase(*res); repo::clearCache(); }
             store::lastDomainCheck = u::nowMs();
             store::save();
             then();
@@ -54,68 +56,106 @@ void ensureDomain(Life& life, std::function<void()> then, std::function<void(con
 
 // ------------------------------------------------------------------ rangées
 
+struct Rect { int x, y, w, h; };
+
+/** Voisin de l'élément i dans une direction (d'après les places à l'écran), -1 si aucun. */
+static int neighbor(const std::vector<Rect>& r, int i, int dx, int dy) {
+    const Rect& a = r[i];
+    int best = -1, bestScore = 1 << 30;
+    for (int j = 0; j < (int)r.size(); j++) {
+        const Rect& b = r[j];
+        int gap = dx > 0 ? b.x - (a.x + a.w) : dx < 0 ? a.x - (b.x + b.w) : dy > 0 ? b.y - (a.y + a.h) : a.y - (b.y + b.h);
+        if (j == i || gap < 0) continue;
+        int side = dx ? std::abs((a.y + a.h / 2) - (b.y + b.h / 2)) : std::abs((a.x + a.w / 2) - (b.x + b.w / 2));
+        if (dy && side > (a.w + b.w) / 2) continue;
+        int score = gap * 4 + side;
+        if (score < bestScore) { bestScore = score; best = j; }
+    }
+    return best;
+}
+
 struct Row {
+    enum Style { Posters, Mosaic, Wide } style = Posters;
     std::string title;
     std::vector<MediaItem> items;
     std::string moreUrl;                 // « Voir tout » en fin de rangée
-    std::vector<NavLink> chips;          // rangée de raccourcis (pas d'affiches)
+    std::vector<NavLink> chips;          // rangée de raccourcis (pas d'images)
     bool history = false;
+    std::vector<Rect> r;                 // place de chaque élément dans la rangée
     int focus = 0;
     Anim scroll;
 };
 
-static const int CARD_W = 220, CARD_H = 330, CARD_GAP = 34;
-static const int ROW_H = 34 + 26 + CARD_H + 92;
-static const int CHIP_ROW_H = 34 + 26 + 58 + 40;
+static const int GAP = 28;
 
-static int rowHeight(const Row& r) { return r.chips.empty() ? ROW_H : CHIP_ROW_H; }
-static int rowCount(const Row& r) { return r.chips.empty() ? (int)r.items.size() + (r.moreUrl.empty() ? 0 : 1) : (int)r.chips.size(); }
+static int contentH(const Row& r) { return !r.chips.empty() ? ui::CHIP_H : r.style == Row::Mosaic ? 560 : r.style == Row::Wide ? 234 : 330; }
+/** Titre, espace, contenu, textes dessous, espace. */
+static int rowHeight(const Row& r) { return (r.title.empty() ? 0 : 66) + contentH(r) + (!r.chips.empty() ? 44 : r.style == Row::Mosaic ? 48 : 116); }
 
-static void drawRow(Row& r, int y, bool focused) {
-    gfx::text(ui::MARGIN, y, r.title, 30, focused ? col::White : col::Text, true);
-    int top = y + 34 + 26;
-    if (!r.chips.empty()) {
-        int x = ui::MARGIN - (int)r.scroll.v;
-        for (int i = 0; i < (int)r.chips.size(); i++) {
-            int w = ui::chipWidth(r.chips[i].title);
-            if (x + w > 0 && x < gfx::W) ui::chip(x, top, r.chips[i].title, focused && r.focus == i);
-            x += w + 18;
-        }
+static const img::Spec& specOf(const Row& r, int i) {
+    if (r.style == Row::Wide) return img::spec::Wide;
+    int k = i % 4;
+    return k == 0 ? img::spec::TileBig : k == 1 ? img::spec::TilePoster : img::spec::TileSmall;
+}
+
+/** Mosaïque : grande image, affiche, deux images empilées ; sens inversé un bloc sur deux. */
+static void layout(Row& row) {
+    row.r.clear();
+    int x = 0, n = (int)row.items.size();
+    if (!row.chips.empty()) {
+        for (auto& c : row.chips) { int w = ui::chipWidth(c.title); row.r.push_back({x, 0, w, ui::CHIP_H}); x += w + 18; }
         return;
     }
-    int n = rowCount(r);
-    for (int i = 0; i < n; i++) {
-        int x = ui::MARGIN + i * (CARD_W + CARD_GAP) - (int)r.scroll.v;
-        if (x + CARD_W < -40 || x > gfx::W + 40) continue;
+    if (row.style == Row::Mosaic) {
+        for (int b = 0; b * 4 < n; b++) {
+            int k = std::min(4, n - b * 4);
+            bool flip = b % 2;
+            int big = 0, poster = 0, small = 0;
+            if (!flip) { big = x; x += 800 + GAP; }
+            if (k > 1) { poster = x; x += 374 + GAP; }
+            if (k > 2) { small = x; x += 492 + GAP; }
+            if (flip) { big = x; x += 800 + GAP; }
+            row.r.push_back({big, 0, 800, 560});
+            if (k > 1) row.r.push_back({poster, 0, 374, 560});
+            if (k > 2) row.r.push_back({small, 0, 492, 266});
+            if (k > 3) row.r.push_back({small, 294, 492, 266});
+        }
+    } else {
+        int w = row.style == Row::Wide ? 416 : 220, h = row.style == Row::Wide ? 234 : 330;
+        for (int i = 0; i < n; i++) { row.r.push_back({x, 0, w, h}); x += w + GAP; }
+    }
+    if (!row.moreUrl.empty()) row.r.push_back({x, (contentH(row) - ui::CHIP_H) / 2, ui::chipWidth("Voir tout", '>'), ui::CHIP_H});
+}
+
+static void drawRow(Row& r, int y, bool focused) {
+    if (!r.title.empty()) { ui::sectionTitle(ui::MARGIN, y, r.title, r.chips.empty() ? std::to_string(r.items.size()) : ""); y += 66; }
+    // l'élément choisi en dernier : son contour passe au-dessus des voisins
+    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < (int)r.r.size(); i++) {
         bool f = focused && r.focus == i;
-        if (i < (int)r.items.size()) ui::card(x, top, CARD_W, CARD_H, r.items[i], f);
+        if (f != (pass == 1)) continue;
+        int x = ui::MARGIN + r.r[i].x - (int)r.scroll.v, ry = y + r.r[i].y;
+        if (x + r.r[i].w < -20 || x > gfx::W + 20) continue;
+        if (!r.chips.empty()) ui::chip(x, ry, r.chips[i].title, f);
+        else if (i >= (int)r.items.size()) ui::chip(x, ry, "Voir tout", f, false, '>');
+        else if (r.style == Row::Posters) ui::card(x, ry, r.items[i], f);
         else {
-            gfx::round(x, top, CARD_W, CARD_H, 14, f ? col::White : col::Surface);
-            gfx::text(x + CARD_W / 2, top + CARD_H / 2 - 30, "Voir", 28, f ? col::Black : col::Text, true, Align::Center);
-            gfx::text(x + CARD_W / 2, top + CARD_H / 2 + 6, "tout", 28, f ? col::Black : col::Text, true, Align::Center);
-            if (f) ui::focusRing(x, top, CARD_W, CARD_H);
+            ui::tile(x, ry, specOf(r, i), r.items[i], f);
+            if (r.style == Row::Wide && !r.items[i].subtitle.empty()) gfx::textFit(x, ry + 252, 416, r.items[i].subtitle, 23, col::TextDim);
         }
     }
 }
 
-/** Ajuste le défilement horizontal pour garder l'élément actif visible. */
+/** Ajuste le défilement horizontal pour garder l'élément choisi visible, avec un bout du suivant. */
 static void keepVisible(Row& r) {
-    if (!r.chips.empty()) {
-        int x = 0;
-        for (int i = 0; i < r.focus; i++) x += ui::chipWidth(r.chips[i].title) + 18;
-        int w = ui::chipWidth(r.chips[r.focus].title);
-        float s = r.scroll.target;
-        if (x - s < 0) s = (float)x;
-        if (x + w - s > gfx::W - 2 * ui::MARGIN) s = (float)(x + w - (gfx::W - 2 * ui::MARGIN));
-        r.scroll.to(std::max(0.f, s));
-        return;
-    }
-    int visible = (gfx::W - 2 * ui::MARGIN) / (CARD_W + CARD_GAP);
-    int first = (int)(r.scroll.target / (CARD_W + CARD_GAP) + 0.5f);
-    if (r.focus < first + 1) first = std::max(0, r.focus - 1);
-    if (r.focus > first + visible - 2) first = r.focus - visible + 2;
-    first = std::max(0, std::min(first, std::max(0, rowCount(r) - visible + 1)));
-    r.scroll.to((float)(first * (CARD_W + CARD_GAP)));
+    if (r.r.empty()) return;
+    const Rect& f = r.r[r.focus];
+    int end = 0;
+    for (auto& k : r.r) end = std::max(end, k.x + k.w);
+    const int view = gfx::W - 2 * ui::MARGIN, peek = 90;
+    float s = r.scroll.target;
+    if (f.x - peek < s) s = (float)(f.x - peek);
+    if (f.x + f.w + peek - s > view) s = (float)(f.x + f.w + peek - view);
+    r.scroll.to(std::max(0.f, std::min(s, (float)std::max(0, end - view))));
 }
 
 // ------------------------------------------------------------------ écran à rangées (accueil, animés)
@@ -124,128 +164,181 @@ class RowsScreen : public Screen {
 protected:
     Life life;
     std::vector<Row> rows;
+    int tab;
+    // bandeau « À la une »
     std::vector<MediaItem> hero;
-    int heroIdx = 0;
-    float heroT = 0;
-    int focusRow = -1;          // -1 = bandeau
-    int heroBtn = 0;
+    int shown = 0, before = -1;        // titre affiché, et le précédent pendant le fondu
+    float heroT = 0, fade = 1, waited = 0;
+    int heroFocus = 0;                 // 0 fiche, 1 ma liste, 2 à 4 : titres suivants
+    int focusRow = -1;                 // -1 = bandeau
     Anim scrollY;
     bool loading = true;
-    std::string error;
-    int tab;
-    bool withHero = true;
+    std::string error, heading, subheading;
 
-    int heroH() const { return withHero && !hero.empty() ? 720 : ui::TOPBAR_H + 20; }
+    bool hasHero() const { return !hero.empty(); }
+    int topH() const { return hasHero() ? 810 : ui::TOPBAR_H + (heading.empty() ? 20 : 150); }
 
     int rowY(int i) const {
-        int y = heroH();
+        int y = topH();
         for (int k = 0; k < i; k++) y += rowHeight(rows[k]);
         return y;
     }
 
     void updateScroll() {
-        if (focusRow < 0) scrollY.to(0);
-        else {
-            int y = rowY(focusRow);
-            scrollY.to((float)std::max(0, y - (withHero && !hero.empty() ? 150 : ui::TOPBAR_H + 20)));
-        }
+        if (focusRow < 0) { scrollY.to(0); return; }
+        int end = rowY((int)rows.size()) + 40;
+        float y = (float)(rowY(focusRow) - (focusRow == 0 && !hasHero() ? topH() : ui::TOPBAR_H + 30));
+        scrollY.to(std::max(0.f, std::min(y, (float)std::max(0, end - gfx::H))));
     }
 
     virtual void load() = 0;
-
     void open(const MediaItem& it) { app::push(makeDetail(it.url, it.title, it.poster)); }
+
+    void addSections(const std::vector<Section>& sections) {
+        int si = 0;
+        for (auto& s : sections) {
+            Row r;
+            // le carrousel du site porte le slogan du site, pas un titre de rubrique
+            r.title = !u::contains(u::lower(s.title), "streaming") ? s.title : si == 0 ? "À l'affiche" : "Derniers ajouts";
+            r.items = s.items; r.moreUrl = s.moreUrl;
+            bool art = std::all_of(s.items.begin(), s.items.end(), [](const MediaItem& i) { return !i.poster.empty(); });
+            if (si++ % 2 == 0 && s.items.size() >= 4 && art) r.style = Row::Mosaic;
+            layout(r);
+            rows.push_back(r);
+        }
+    }
+
+    const MediaItem& nextItem(int k) const { return hero[(shown + 1 + k) % hero.size()]; }
+    int nextCount() const { return std::min(3, (int)hero.size() - 1); }
+    static std::string backUrl(const MediaItem& it) { return ui::wideUrl(it, "w1280"); }
 
 public:
     explicit RowsScreen(int t) : tab(t) {}
     bool hasTopBar() const override { return true; }
     int tabIndex() const override { return tab; }
-    bool topBarFade() const override { return true; }
+
+    img::Tint tint() const override {
+        if (!hasHero()) return {};
+        img::Tint b = img::pic(backUrl(hero[shown]), img::spec::Backdrop).tint;
+        if (before < 0 || fade >= 1) return b;
+        img::Tint a = img::pic(backUrl(hero[before]), img::spec::Backdrop).tint;
+        auto mix = [&](Color x, Color y) { return Color((uint8_t)(x.r + (y.r - x.r) * fade), (uint8_t)(x.g + (y.g - x.g) * fade), (uint8_t)(x.b + (y.b - x.b) * fade)); };
+        return {mix(a.bg, b.bg), mix(a.mid, b.mid), mix(a.accent, b.accent)};
+    }
 
     bool update(float dt) override {
         bool d = scrollY.step(dt, 10.f);
         for (auto& r : rows) d |= r.scroll.step(dt, 12.f);
-        if (!hero.empty()) {
-            heroT += dt;
-            if (heroT > 8.f) { heroT = 0; heroIdx = (heroIdx + 1) % (int)hero.size(); d = true; }
+        if (hasHero()) {
+            if (fade < 1) { fade = std::min(1.f, fade + dt / 0.6f); d = true; }
+            // le titre change toutes les 9 s, seulement quand sa grande image est prête et le bandeau visible
+            bool still = focusRow >= 0 || heroFocus >= 2 || app::topBarFocused() || hero.size() < 2;
+            if (!still) heroT += dt;
+            if (heroT > 6.f) {
+                const MediaItem& n = nextItem(0);
+                img::Pic p = img::pic(backUrl(n), img::spec::Backdrop);
+                waited += dt;
+                if (heroT > 9.f && (p.tex || p.failed || waited > 12.f)) { before = shown; shown = (shown + 1) % (int)hero.size(); fade = 0; heroT = waited = 0; d = true; }
+            }
         }
         return d;
     }
 
     void drawHero(int oy) {
-        const MediaItem& it = hero[heroIdx];
-        // fond déjà flouté, assombri et à la bonne taille : une simple copie
-        if (SDL_Texture* bg = img::get(it.poster, img::Kind::Hero)) gfx::image(bg, 0, oy, gfx::W, 820);
-        int px = ui::MARGIN, py = oy + 160, pw = 290, ph = 435;
-        SDL_Texture* p = img::get(it.poster, img::Kind::PosterL);
-        gfx::round(px + 6, py + 14, pw, ph, 18, Color(0, 0, 0, 110));
-        if (p) gfx::image(p, px, py, pw, ph); else gfx::round(px, py, pw, ph, 16, col::SurfaceHi);
-        int tx = px + pw + 60, tw = 1000;
-        gfx::text(tx, py + 10, "À LA UNE", 22, col::Accent, true);
-        int th = gfx::textWrap(tx, py + 48, tw, it.title, 60, col::White, 2, 72, true);
-        int y = py + 60 + th;
-        int bx = tx;
-        for (auto& b : it.badges) { ui::badge(bx, y, b); bx += ui::badgeWidth(b) + 8; }
-        if (!it.badges.empty()) y += 46;
-        if (!it.subtitle.empty()) { gfx::textFit(tx, y, tw, it.subtitle, 26, col::TextDim); y += 46; }
-        y = std::max(y + 10, py + 290);
-        bool f = focusRow < 0;
-        int w1 = ui::chip(tx, y, "Voir la fiche", f && heroBtn == 0, false, 66, 26);
-        ui::chip(tx + w1 + 20, y, store::inList(it.url) ? "Dans ma liste" : "+ Ma liste", f && heroBtn == 1, store::inList(it.url), 66, 26);
-        // points
-        int n = (int)hero.size(), dx = tx;
-        for (int i = 0; i < n; i++) {
-            int w = i == heroIdx ? 34 : 12;
-            gfx::round(dx, y + 100, w, 12, 6, i == heroIdx ? col::White : Color(255, 255, 255, 70));
-            dx += w + 10;
+        const MediaItem& it = hero[shown];
+        img::Pic cur = img::pic(backUrl(it), img::spec::Backdrop);
+        float k = before >= 0 ? fade : cur.fade;
+        if (before >= 0 && fade < 1) gfx::image(img::pic(backUrl(hero[before]), img::spec::Backdrop).tex, 0, oy, gfx::W, gfx::H);
+        if (cur.tex) {
+            if (k < 1) app::invalidate();
+            gfx::image(cur.tex, 0, oy, gfx::W, gfx::H, k);
         }
+        const int x = ui::MARGIN;
+        float a = before >= 0 ? std::max(0.f, fade * 2 - 1) : 1.f;           // le texte arrive après l'image
+        tmdb::Art art = tmdb::art(it);
+        const tmdb::Info* in = art.info.get();
+        // logo du titre, ou son nom, posé en bas d'une zone fixe : les boutons ne bougent pas
+        img::Pic logo = in ? img::pic(tmdb::img(in->logo, "w500"), img::spec::Logo) : img::Pic();
+        if (logo.tex) {
+            int w = logo.tex->w, h = logo.tex->h;
+            gfx::image(logo.tex, x, oy + 396 - h, w, h, a);
+        } else if (art.done && (!in || in->logo.empty() || logo.failed)) {
+            std::string t = tmdb::cleanTitle(it.title);
+            int n = std::min(2, gfx::lineCount(900, t, 74, true));
+            gfx::textWrap(x, oy + 396 - n * 84, 900, t, 74, col::Text.alpha(a), 2, 84, true);
+        }
+        std::vector<std::string> infos;
+        if (in) { infos.push_back(in->year); infos.push_back(u::join(std::vector<std::string>(in->genres.begin(), in->genres.begin() + std::min<size_t>(2, in->genres.size())), ", ")); }
+        infos.push_back(u::join(it.badges, " · "));
+        ui::infoLine(x, oy + 424, in ? in->rating : 0, infos, 960, a);
+        gfx::textWrap(x, oy + 476, 900, in && !in->overview.empty() ? in->overview : it.subtitle, 28, col::Text.alpha(a), 3, 44);
+        bool f = focusRow < 0 && !app::topBarFocused();
+        bool listed = store::inList(it.url);
+        int w = ui::chip(x, oy + 640, "Voir la fiche", f && heroFocus == 0, false, 'p');
+        ui::chip(x + w + 22, oy + 640, listed ? "Dans ma liste" : "Ajouter à ma liste", f && heroFocus == 1, listed, listed ? 'v' : '+');
+        for (int i = 0; i < nextCount(); i++) ui::tile(gfx::W - ui::MARGIN - 328, oy + 168 + i * 190, img::spec::Next, nextItem(i), f && heroFocus == 2 + i, false);
     }
 
     void draw() override {
-        ui::background();
         int oy = -(int)scrollY.v;
-        if (withHero && !hero.empty()) drawHero(oy);
+        if (hasHero()) { if (oy > -gfx::H) drawHero(oy); }
+        else ui::background();
         if (loading && rows.empty()) { ui::spinner(gfx::W / 2, gfx::H / 2); return; }
         if (!error.empty() && rows.empty()) { ui::errorBox(gfx::W / 2 - 600, 300, 1200, error + "\n\nAppuie sur Triangle pour réessayer."); return; }
+        if (!hasHero() && !heading.empty()) {
+            gfx::text(ui::MARGIN, ui::TOPBAR_H + 16 + oy, heading, 54, col::Text, true);
+            gfx::text(ui::MARGIN, ui::TOPBAR_H + 84 + oy, subheading, 26, col::TextDim);
+        }
         for (int i = 0; i < (int)rows.size(); i++) {
             int y = rowY(i) + oy;
             if (y > gfx::H || y + rowHeight(rows[i]) < 0) continue;
-            drawRow(rows[i], y, focusRow == i);
+            drawRow(rows[i], y, focusRow == i && !app::topBarFocused());
         }
+        if (oy < -8) ui::topFade(!hasHero());
     }
 
     bool onButton(Btn b) override {
         if (b == Btn::Triangle && !error.empty() && rows.empty()) { error.clear(); loading = true; load(); return true; }
-        if (rows.empty() && hero.empty()) return false;
+        if (rows.empty() && !hasHero()) return false;
         if (focusRow < 0) {
-            if (hero.empty()) { focusRow = 0; return onButton(b); }
+            if (!hasHero()) { focusRow = 0; return onButton(b); }
+            int n = nextCount();
             switch (b) {
-                case Btn::Left: if (heroBtn > 0) heroBtn--; else { heroIdx = (heroIdx + (int)hero.size() - 1) % (int)hero.size(); heroT = 0; } return true;
-                case Btn::Right: if (heroBtn < 1) heroBtn++; else { heroIdx = (heroIdx + 1) % (int)hero.size(); heroT = 0; } return true;
-                case Btn::Down: if (!rows.empty()) { focusRow = 0; updateScroll(); } return true;
-                case Btn::Ok:
-                    if (heroBtn == 0) open(hero[heroIdx]);
-                    else { auto& it = hero[heroIdx]; store::toggleList(it.url, it.title, it.poster); rebuildPersonalRows(); }
+                case Btn::Left: if (heroFocus >= 2) heroFocus = 1; else heroFocus = 0; return true;
+                case Btn::Right: if (heroFocus == 0) heroFocus = 1; else if (heroFocus == 1 && n) heroFocus = 1 + n; return true;
+                case Btn::Up: if (heroFocus > 2) { heroFocus--; return true; } return false;
+                case Btn::Down:
+                    if (heroFocus >= 2 && heroFocus < 1 + n) { heroFocus++; return true; }
+                    if (!rows.empty()) { focusRow = 0; heroFocus = 0; updateScroll(); }
                     return true;
+                case Btn::Ok:
+                    if (heroFocus >= 2) open(nextItem(heroFocus - 2));
+                    else if (heroFocus == 0) open(hero[shown]);
+                    else { MediaItem it = hero[shown]; store::toggleList(it.url, it.title, it.poster); rebuildPersonalRows(); }
+                    return true;
+                case Btn::Back: if (heroFocus) { heroFocus = 0; return true; } return false;
                 default: return false;
             }
         }
         Row& r = rows[focusRow];
-        int n = rowCount(r);
+        auto go = [&](int dx, int dy) { int j = r.r.empty() ? -1 : neighbor(r.r, r.focus, dx, dy); if (j >= 0) { r.focus = j; keepVisible(r); } return j >= 0; };
+        const bool item = r.chips.empty() && r.focus < (int)r.items.size();
         switch (b) {
-            case Btn::Left: if (r.focus > 0) { r.focus--; keepVisible(r); } return true;
-            case Btn::Right: if (r.focus + 1 < n) { r.focus++; keepVisible(r); } return true;
+            case Btn::Left: go(-1, 0); return true;
+            case Btn::Right: go(1, 0); return true;
             case Btn::Up:
+                if (go(0, -1)) return true;
                 if (focusRow > 0) { focusRow--; updateScroll(); return true; }
-                if (withHero && !hero.empty()) { focusRow = -1; updateScroll(); return true; }
+                if (hasHero()) { focusRow = -1; updateScroll(); return true; }
                 return false;
-            case Btn::Down: if (focusRow + 1 < (int)rows.size()) { focusRow++; updateScroll(); } return true;
+            case Btn::Down: if (!go(0, 1) && focusRow + 1 < (int)rows.size()) { focusRow++; updateScroll(); } return true;
             case Btn::Ok:
-                if (!r.chips.empty()) { auto& c = r.chips[r.focus]; app::push(makeBrowse(c.title, c.url)); }
-                else if (r.focus < (int)r.items.size()) open(r.items[r.focus]);
+                if (!r.chips.empty()) { auto c = r.chips[r.focus]; app::push(makeBrowse(c.title, c.url)); }
+                else if (item) open(r.items[r.focus]);
                 else app::push(makeBrowse(r.title, r.moreUrl));
                 return true;
             case Btn::Square:
-                if (r.history && r.focus < (int)r.items.size()) {
+                if (r.history && item) {
                     std::string url = r.items[r.focus].url;
                     app::menu(r.items[r.focus].title, {"Retirer de « Reprendre »", "Annuler"}, [this, url](int k) {
                         if (k == 0) { store::removeHistory(url); rebuildPersonalRows(); }
@@ -253,15 +346,16 @@ public:
                 }
                 return true;
             case Btn::Triangle:
-                if (r.chips.empty() && r.focus < (int)r.items.size()) {
-                    auto& it = r.items[r.focus];
+                if (item) {
+                    MediaItem it = r.items[r.focus];
                     store::toggleList(it.url, it.title, it.poster);
                     app::toast(store::inList(it.url) ? "Ajouté à " + store::listName() : "Retiré de " + store::listName());
                     rebuildPersonalRows();
                 }
                 return true;
             case Btn::Back:
-                if (focusRow > 0 || (focusRow == 0 && withHero && !hero.empty())) { focusRow = withHero && !hero.empty() ? -1 : 0; updateScroll(); return true; }
+                // d'abord revenir en haut de la page, ensuite la barre d'onglets
+                if (focusRow > 0 || hasHero()) { focusRow = hasHero() ? -1 : 0; heroFocus = 0; updateScroll(); return true; }
                 return false;
             default: return false;
         }
@@ -275,6 +369,7 @@ public:
 
 class HomeScreen : public RowsScreen {
     std::vector<Section> sections;
+    std::vector<NavLink> extras;
 public:
     HomeScreen() : RowsScreen(TAB_HOME) { load(); }
 
@@ -287,13 +382,21 @@ public:
                     loading = false;
                     if (!err->empty()) { error = *err; return; }
                     sections = data->sections;
+                    extras = data->extras;
                     hero.clear();
                     for (auto& s : sections) {
-                        for (auto& i : s.items) if (!i.poster.empty() && hero.size() < 8) hero.push_back(i);
-                        if (hero.size() >= 8) break;
+                        std::vector<MediaItem> v;
+                        for (auto& i : s.items) if (!i.poster.empty() && v.size() < 8) v.push_back(i);
+                        if (v.size() >= 3) { hero = v; break; }
                     }
                     rebuildPersonalRows();
                     task::background([] { repo::warmIndex(); });   // index de recherche des films et séries, en fond
+                    static bool asked = false;                     // mise à jour : une fois par lancement
+                    if (asked) return;
+                    asked = true;
+                    auto rel = std::make_shared<update::Release>();
+                    auto found = std::make_shared<bool>(false);
+                    task::run([rel, found] { std::string e; *found = update::check(*rel, e); }, [rel, found] { if (*found) app::offerUpdate(*rel); });
                 }));
         }, [this, w = std::weak_ptr<int>(life.token)](const std::string& e) { if (!w.lock()) return; loading = false; error = e; });
     }
@@ -301,22 +404,24 @@ public:
     void rebuildPersonalRows() override {
         if (sections.empty()) return;
         std::string keepTitle = focusRow >= 0 && focusRow < (int)rows.size() ? rows[focusRow].title : "";
-        int keepFocus = focusRow >= 0 && focusRow < (int)rows.size() ? rows[focusRow].focus : 0;
+        int keepFocus = keepTitle.empty() ? 0 : rows[focusRow].focus;
+        std::map<std::string, float> scrolls;
+        for (auto& r : rows) scrolls[r.title] = r.scroll.target;
         rows.clear();
         auto h = store::history();
-        if (!h.empty()) { Row r; r.title = "Reprendre"; r.history = true; for (auto& x : h) r.items.push_back(fromHistory(x)); rows.push_back(r); }
+        if (!h.empty()) { Row r; r.title = "Reprendre"; r.history = true; r.style = Row::Wide; for (auto& x : h) r.items.push_back(fromHistory(x)); layout(r); rows.push_back(r); }
         auto l = store::watchList();
-        if (!l.empty()) { Row r; r.title = store::listName(); for (auto& x : l) r.items.push_back(fromList(x)); rows.push_back(r); }
-        for (auto& s : sections) { Row r; r.title = s.title; r.items = s.items; r.moreUrl = s.moreUrl; rows.push_back(r); }
-        if (!keepTitle.empty()) {
-            for (int i = 0; i < (int)rows.size(); i++) if (rows[i].title == keepTitle) {
-                focusRow = i; rows[i].focus = std::min(keepFocus, std::max(0, rowCount(rows[i]) - 1)); keepVisible(rows[i]);
-                rows[i].scroll.snap(rows[i].scroll.target);
-                break;
-            }
-            if (focusRow >= (int)rows.size()) focusRow = (int)rows.size() - 1;
-            updateScroll();
+        if (!l.empty()) { Row r; r.title = store::listName(); for (auto& x : l) r.items.push_back(fromList(x)); layout(r); rows.push_back(r); }
+        addSections(sections);
+        if (!extras.empty()) { Row r; r.title = "Raccourcis"; r.chips.assign(extras.begin(), extras.begin() + std::min<size_t>(6, extras.size())); layout(r); rows.push_back(r); }
+        for (auto& r : rows) r.scroll.snap(scrolls[r.title]);
+        if (keepTitle.empty()) return;
+        for (int i = 0; i < (int)rows.size(); i++) if (rows[i].title == keepTitle) {
+            focusRow = i; rows[i].focus = std::min(keepFocus, std::max(0, (int)rows[i].r.size() - 1)); keepVisible(rows[i]);
+            break;
         }
+        focusRow = std::min(focusRow, (int)rows.size() - 1);
+        updateScroll();
     }
 };
 
@@ -324,7 +429,7 @@ public:
 
 class AnimeScreen : public RowsScreen {
 public:
-    AnimeScreen() : RowsScreen(TAB_ANIME) { load(); }
+    AnimeScreen() : RowsScreen(TAB_ANIME) { heading = "Animés"; subheading = "VF, VOSTFR et films d'animation"; load(); }
     void load() override {
         auto data = std::make_shared<HomeData>();
         auto err = std::make_shared<std::string>();
@@ -333,23 +438,15 @@ public:
                 loading = false;
                 if (!err->empty()) { error = *err; return; }
                 rows.clear();
-                Row c; c.title = "Parcourir";
-                std::string base = store::animeBaseUrl;
-                c.chips.push_back({"Animés VF", base + "animes-vf/"});
-                c.chips.push_back({"Animés VOSTFR", base + "animes-vostfr/"});
-                if (!data->films.empty()) c.chips.push_back({"Films", data->films.url});
-                for (auto& e : data->extras) c.chips.push_back(e);
-                for (auto& g : data->genres) c.chips.push_back(g);
-                rows.push_back(c);
-                hero.clear();
-                for (auto& s : data->sections) {
-                    for (auto& i : s.items) if (!i.poster.empty() && hero.size() < 8) hero.push_back(i);
-                    Row r; r.title = s.title; r.items = s.items; r.moreUrl = s.moreUrl; rows.push_back(r);
-                }
+                Row c;
+                if (anime::isSite(store::animeBaseUrl)) c.chips = anime::shortcuts(store::animeBaseUrl);
+                else c.chips = data->extras;
+                if (!c.chips.empty()) { layout(c); rows.push_back(c); }
+                addSections(data->sections);
+                focusRow = 0;
             }));
     }
 };
-
 std::unique_ptr<Screen> makeHome() { return std::make_unique<HomeScreen>(); }
 std::unique_ptr<Screen> makeAnime() { return std::make_unique<AnimeScreen>(); }
 
@@ -366,26 +463,28 @@ public:
     }
     void onResume() override { sel = std::min(sel, (int)store::profiles().size()); }
     void draw() override {
-        ui::background(true);
-        ui::wordmark(gfx::W / 2, 150, 76, Align::Center);
-        gfx::text(gfx::W / 2, 280, manage ? "Gérer les profils" : "Qui regarde ?", 52, col::Text, true, Align::Center);
+        ui::background();
+        ui::wordmark(gfx::W / 2, 130, 58, Align::Center);
+        gfx::text(gfx::W / 2, 260, manage ? "Gérer les profils" : "Qui regarde ?", 76, col::Text, true, Align::Center);
         auto& ps = store::profiles();
-        int n = (int)ps.size() + 1, size = 190, gap = 60;
+        int n = (int)ps.size() + 1, size = 210, gap = 64;
         int total = n * size + (n - 1) * gap;
         int x = (gfx::W - total) / 2, y = 420;
         for (int i = 0; i < n; i++) {
             bool f = row == 0 && sel == i;
-            int s = f ? size + 16 : size, o = f ? -8 : 0;
+            int s = size, o = 0, up = f ? (int)(10 * app::focusT()) : 0;
+            y -= up;
             if (i < (int)ps.size()) {
                 ui::avatar(x + o, y + o, s, ps[i].avatar, f);
-                if (manage) { gfx::round(x + o, y + o, s, s, s / 5, Color(0, 0, 0, 140)); gfx::text(x + size / 2, y + size / 2 - 22, "Modifier", 26, col::White, true, Align::Center); }
-                gfx::textFit(x + size / 2, y + size + 30, 240, ps[i].name, 28, f ? col::White : col::TextDim, f, Align::Center);
+                if (manage) { gfx::round(x + o, y + o, s, s, s / 2, Color(0, 0, 0, 150)); gfx::text(x + size / 2, y + size / 2 - 22, "Modifier", 26, col::White, true, Align::Center); }
+                gfx::textFit(x + size / 2, y + size + 32, 260, ps[i].name, 30, f ? col::Text : col::TextDim, true, Align::Center);
             } else {
-                gfx::round(x + o, y + o, s, s, s / 5, f ? col::SurfaceHi : col::Surface);
-                gfx::text(x + size / 2, y + size / 2 - 40, "+", 72, col::Text, false, Align::Center);
-                if (f) ui::focusRing(x + o, y + o, s, s, s / 5);
-                gfx::text(x + size / 2, y + size + 30, "Ajouter", 28, f ? col::White : col::TextDim, f, Align::Center);
+                gfx::round(x + o, y + o, s, s, s / 2, Color(255, 255, 255, f ? 50 : 24));
+                ui::icon('+', x + size / 2, y + size / 2, 64, col::Text);
+                if (f) ui::focusRing(x + o, y + o, s, s, s / 2);
+                gfx::text(x + size / 2, y + size + 32, "Ajouter", 30, f ? col::Text : col::TextDim, true, Align::Center);
             }
+            y += up;
             x += size + gap;
         }
         if (!ps.empty()) {
@@ -431,14 +530,15 @@ public:
     }
     void draw() override {
         ui::background();
-        int x = 200;
+        int x = 180;
         gfx::text(x, 90, existing ? "Modifier le profil" : "Nouveau profil", 52, col::Text, true);
         ui::avatar(x, 190, 170, avatarIdx);
         int fx = x + 230;
         gfx::text(fx, 200, "Nom du profil", 24, col::TextDim);
         bool f0 = row == 0;
-        gfx::round(fx, 240, 820, 86, 20, f0 ? col::White : col::Surface);
-        gfx::text(fx + 32, 264, name.empty() ? "Appuie sur la croix pour écrire" : name, 32, f0 ? col::Black : (name.empty() ? col::TextDim : col::Text), !name.empty());
+        if (f0) ui::focusRing(fx, 240, 820, 86, 43);
+        gfx::round(fx, 240, 820, 86, 43, f0 ? col::Ivory : Color(255, 255, 255, 30));
+        gfx::text(fx + 32, 264, name.empty() ? "Appuie sur la croix pour écrire" : name, 32, f0 ? col::Ink : (name.empty() ? col::TextDim : col::Text), !name.empty());
         gfx::text(x, 420, "Avatar", 26, col::TextDim, true);
         int ax = x, ay = 470;
         for (int i = 0; i < store::AVATAR_COUNT; i++) {
@@ -451,7 +551,7 @@ public:
         int lx = x;
         for (int i = 0; i < 2; i++) {
             std::string l = i == 0 ? "VF" : "VOSTFR";
-            lx += ui::chip(lx, 710, l, row == 2 && col == i, lang == l, 58, 24, 140) + 18;
+            lx += ui::chip(lx, 710, l, row == 2 && col == i, lang == l, 0, ui::CHIP_H, 27, 150) + 18;
         }
         int bx = x;
         auto bs = buttons();

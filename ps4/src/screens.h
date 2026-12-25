@@ -15,5 +15,5 @@ std::unique_ptr<Screen> makeWatchList();
 std::unique_ptr<Screen> makeSettings();
 std::unique_ptr<Screen> makeDetail(const std::string& url, const std::string& title, const std::string& poster);
 
-enum Tab { TAB_HOME, TAB_SEARCH, TAB_FILMS, TAB_SERIES, TAB_ANIME, TAB_GENRES, TAB_LIST, TAB_SETTINGS, TAB_COUNT };
+enum Tab { TAB_SEARCH, TAB_HOME, TAB_FILMS, TAB_SERIES, TAB_ANIME, TAB_GENRES, TAB_LIST, TAB_SETTINGS, TAB_COUNT };
 std::unique_ptr<Screen> makeTab(int i);

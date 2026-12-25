@@ -50,14 +50,15 @@ static std::string header(const Headers& hs, const std::string& name) {
 }
 
 static bool fetchCore(const std::string& urlIn, const std::string& referer, const std::string& postBody, bool httpErrors,
-                      Response& out, std::string& error) {
+                      Response& out, std::string& error, bool image = false) {
     std::string url = urlIn;
     std::string method = postBody.empty() ? "GET" : "POST";
     std::string body = postBody;
     for (int hop = 0; hop < 8; hop++) {
         Headers hs = {
             {"User-Agent", UA},
-            {"Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"},
+            // images : pas de WebP ni d'AVIF, que l'app ne sait pas décoder
+            {"Accept", image ? "image/png,image/jpeg,*/*;q=0.5" : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
             {"Accept-Language", "fr-FR,fr;q=0.9,en;q=0.6"},
         };
         if (!referer.empty()) hs.push_back({"Referer", referer});
@@ -102,6 +103,14 @@ bool tryFetch(const std::string& url, const std::string& referer, const std::str
     return fetchCore(url, referer, postBody, true, out, err);
 }
 
+bool api(const std::string& url, const std::string& bearer, Response& out, std::string& err) {
+    Headers hs = {{"User-Agent", UA}, {"Accept", "application/json"}, {"Authorization", "Bearer " + bearer}};
+    if (!rawRequest("GET", url, hs, "", out.status, out.headers, out.body, err)) return false;
+    out.url = url;
+    if (out.status != 200) { err = "HTTP " + std::to_string(out.status); return false; }
+    return true;
+}
+
 std::string bytes(const std::string& url, const std::string& referer) {
     Response r = fetch(url, referer.empty() ? u::origin(url) : referer);
     return r.body;
@@ -110,7 +119,7 @@ std::string bytes(const std::string& url, const std::string& referer) {
 bool tryBytes(const std::string& url, const std::string& referer, std::string& out) {
     Response r;
     std::string err;
-    if (!fetchCore(url, referer.empty() ? u::origin(url) : referer, "", true, r, err)) return false;
+    if (!fetchCore(url, referer.empty() ? u::origin(url) : referer, "", true, r, err, true)) return false;
     out = std::move(r.body);
     return true;
 }
