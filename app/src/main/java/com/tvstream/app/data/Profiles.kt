@@ -181,8 +181,18 @@ object Profiles {
 
     private fun readProgress(key: String = progKey()): JSONObject = runCatching { JSONObject((sp.get(key) ?: "{}")) }.getOrDefault(JSONObject())
 
-    fun progressList(id: String? = current?.id): List<Progress> {
-        val o = readProgress("prog_${id ?: "none"}")
+    /** Dernière lecture de chaque liste : relue seulement si le texte enregistré a changé (avant : à chaque affichage de carte). */
+    private val parsed = java.util.concurrent.ConcurrentHashMap<String, Pair<Any, Any>>()
+    @Suppress("UNCHECKED_CAST")
+    private fun <R : Any, T : Any> once(key: String, raw: R, read: (R) -> T): T {
+        parsed[key]?.let { (r, v) -> if (r === raw) return v as T }
+        return read(raw).also { parsed[key] = raw to it }
+    }
+
+    fun progressList(id: String? = current?.id): List<Progress> = "prog_${id ?: "none"}".let { key -> once(key, sp.get(key) ?: "{}") { parseProgress(it) } }
+
+    private fun parseProgress(raw: String): List<Progress> {
+        val o = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
         return o.keys().asSequence().mapNotNull { k ->
             runCatching {
                 val e = o.getJSONObject(k)
@@ -248,8 +258,10 @@ object Profiles {
         if (l.any { it.url == old }) setItems("list", l.map { if (it.url == old) it.copy(url = new) else it }.distinctBy { it.url }, id)
     }
 
-    private fun readItems(key: String): List<ListItem> {
-        val arr = runCatching { JSONArray((sp.get(key) ?: "[]")) }.getOrDefault(JSONArray())
+    private fun readItems(key: String): List<ListItem> = once(key, sp.get(key) ?: "[]") { parseItems(it) }
+
+    private fun parseItems(raw: String): List<ListItem> {
+        val arr = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             ListItem(o.getString("url"), o.optString("title"), o.str("poster"), o.optLong("at"), o.str("note"))
@@ -304,9 +316,17 @@ object Profiles {
     }
 
     fun isSeen(pageUrl: String, lang: String?, episode: String?, id: String? = current?.id): Boolean {
-        val set = sp.getSet("seen_${id ?: "none"}")
+        val key = "seen_${id ?: "none"}"
+        val set = sp.getSet(key)
         return seenId(pageUrl, lang, episode) in set ||
-            (episode != null && set.any { it.startsWith("$pageUrl|") && it.endsWith("|$episode") })   // vu dans l'autre langue
+            (episode != null && "$pageUrl|$episode" in seenIndex(key, set).episodes)   // vu dans l'autre langue
+    }
+
+    /** « Déjà vu » rangé pour une réponse immédiate : chaque carte affichée pose la question. */
+    private class Seen(val films: Set<String>, val episodes: Set<String>)
+    private fun seenIndex(key: String, set: Set<String>): Seen = once(key, set) { all ->
+        Seen(all.filter { it.endsWith("||") }.mapTo(HashSet()) { it.substringBefore('|') },
+            all.mapTo(HashSet()) { it.substringBefore('|') + "|" + it.substringAfter('|').substringAfter('|') })
     }
 
     fun unmarkFilm(pageUrl: String) {
@@ -316,5 +336,5 @@ object Profiles {
         bump()
     }
 
-    fun isFilmSeen(pageUrl: String) = sp.getSet(seenKey()).any { it.startsWith("$pageUrl|") && it.endsWith("||") }
+    fun isFilmSeen(pageUrl: String) = seenKey().let { key -> pageUrl in seenIndex(key, sp.getSet(key)).films }
 }

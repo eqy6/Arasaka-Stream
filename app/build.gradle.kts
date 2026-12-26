@@ -24,8 +24,8 @@ android {
         applicationId = "com.tvstream.app"
         minSdk = 28          // Android 9 : box opérateurs + Google TV
         targetSdk = 34
-        versionCode = 22
-        versionName = "2.3.0"
+        versionCode = 23
+        versionName = "2.3.1"
         // dépôt GitHub (public) dont les releases servent aux mises à jour automatiques
         buildConfigField("String", "UPDATE_REPO", "\"eqy6/Arasaka-Stream\"")
         // jeton TMDB (affiches, images, distribution) : dans local.properties, vide si absent
@@ -72,7 +72,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("arasaka") ?: signingConfigs.getByName("debug")
-            isMinifyEnabled = false
+            // R8 : code optimisé (bien plus fluide sur les TV) ; les noms sont gardés, voir proguard-rules.pro
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions {

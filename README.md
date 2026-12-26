@@ -22,6 +22,8 @@ Arasaka rassemble des films, des séries et des animés en français dans une se
 - **Passer l'intro** (téléphone, tablette et TV) : souvent trouvée toute seule pour les animés.
 - **Lecteur suivant automatique** (téléphone, tablette et TV) : si un lecteur ne marche pas, l'app essaie le suivant.
 - **Copie des profils par Wi-Fi** entre le téléphone et la TV.
+- **Barre du bas au choix** (téléphone et tablette) : verre liquide ou couleur, avec plusieurs couleurs, dans Réglages > Apparence. Le vrai verre demande Android 13 ou plus.
+- **Discord** (téléphone, tablette et TV) : affiche ce que tu regardes sur ton profil Discord, avec un lien vers Arasaka. Clique sur le rond Discord en haut à gauche pour l'activer.
 - **Mises à jour** : l'app vérifie au lancement s'il y a une nouvelle version.
 
 | | Téléphone | Android TV | PS4 |

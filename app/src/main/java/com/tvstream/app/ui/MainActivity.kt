@@ -24,6 +24,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
@@ -36,6 +37,8 @@ import com.tvstream.app.ui.screens.SearchScreen
 import com.tvstream.app.ui.screens.SettingsScreen
 import com.tvstream.app.ui.screens.ProfilesScreen
 import com.tvstream.app.ui.screens.EditProfileScreen
+import com.tvstream.app.ui.components.recordBackdrop
+import com.tvstream.app.ui.theme.Appearance
 import com.tvstream.app.ui.theme.TvColors
 import com.tvstream.app.ui.theme.TvTheme
 
@@ -147,12 +150,20 @@ private fun AppRoot() {
             val entry = nav.current
             // TV, onglets autres que l'accueil : halo de la couleur de la dernière affiche et place pour la barre
             val padTop = tvTab > 0
-            if (padTop) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                0f to com.tvstream.app.ui.theme.Ambient.tint.mid.copy(alpha = 0.7f), 0.5f to com.tvstream.app.ui.theme.Ambient.tint.mid.copy(alpha = 0.1f), 1f to androidx.compose.ui.graphics.Color.Transparent)))
+            if (padTop) Box(Modifier.fillMaxSize().drawBehind {
+                val c = com.tvstream.app.ui.theme.Ambient.tint.mid      // lue au dessin : la page n'est pas recomposée
+                drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0f to c.copy(alpha = 0.7f), 0.5f to c.copy(alpha = 0.1f), 1f to androidx.compose.ui.graphics.Color.Transparent))
+            })
+            // téléphone : barre du bas visible sur les écrans principaux ; en verre, elle a besoin de la page derrière elle
+            val tabScreens = remember { listOf(Screen.Home, Screen.Search, Screen.Animes, Screen.WatchList, Screen.Settings) }
+            val phoneTab = if (isTv) -1 else tabScreens.indexOf(entry.screen)
+            val glass = !isTv && Appearance.style == Appearance.GLASS
+            val backdrop = if (glass && Appearance.realGlass) com.tvstream.app.ui.components.rememberBackdrop() else null
             key(entry.id) {
               Box((if (padTop) Modifier.fillMaxSize().padding(top = com.tvstream.app.ui.components.TV_TOPBAR_H) else Modifier.fillMaxSize())
                   // TV : flèche bas depuis la barre d'onglets → retour dans la page, sur l'élément quitté
-                  .then(if (tvTab >= 0) Modifier.focusRequester(contentFr).focusRestorer().focusGroup() else Modifier)) {
+                  .then(if (tvTab >= 0) Modifier.focusRequester(contentFr).focusRestorer().focusGroup() else Modifier)
+                  .then(if (backdrop != null && phoneTab >= 0) Modifier.recordBackdrop(backdrop) else Modifier)) {
                 holder.SaveableStateProvider(entry.id.toString()) {
                     when (val s = entry.screen) {
                         Screen.Home -> HomeScreen(entry)
@@ -166,6 +177,7 @@ private fun AppRoot() {
                         Screen.Animes -> com.tvstream.app.ui.screens.AnimeScreen(entry)
                         Screen.WatchList -> com.tvstream.app.ui.screens.WatchListScreen(entry)
                         is Screen.EditProfile -> EditProfileScreen(s)
+                        Screen.Discord -> com.tvstream.app.ui.screens.DiscordScreen()
                         Screen.Remote -> com.tvstream.app.ui.screens.RemoteScreen()
                     }
                 }
@@ -174,32 +186,17 @@ private fun AppRoot() {
             // TV : barre d'onglets en haut (style PS4) sur les écrans principaux
             if (tvTab >= 0) com.tvstream.app.ui.components.TvTopBar(nav, tvTab, Modifier.align(androidx.compose.ui.Alignment.TopCenter),
                 { if (mainTarget.ready) mainTarget.fr else contentFr }, barFr)
-            // Téléphone : barre de navigation « liquid glass » en bas, sur les écrans principaux
-            if (!isTv) {
-                val tabScreens = listOf(Screen.Home, Screen.Search, Screen.Animes, Screen.WatchList, Screen.Settings)
-                val sel = tabScreens.indexOf(nav.current.screen)
-                if (sel >= 0) {
-                    com.tvstream.app.ui.components.GlassNavBar(
-                        tabs = listOf(
-                            com.tvstream.app.ui.components.NavTab("Accueil", com.tvstream.app.ui.components.Ico.HOME),
-                            com.tvstream.app.ui.components.NavTab("Recherche", com.tvstream.app.ui.components.Ico.SEARCH),
-                            com.tvstream.app.ui.components.NavTab("Animés", com.tvstream.app.ui.components.Ico.SPARK),
-                            com.tvstream.app.ui.components.NavTab("Ma liste", com.tvstream.app.ui.components.Ico.LIST),
-                            com.tvstream.app.ui.components.NavTab("Réglages", com.tvstream.app.ui.components.Ico.SETTINGS),
-                        ),
-                        selected = sel,
-                        onSelect = { i ->
-                            if (i != sel) {
-                                nav.resetTo(Screen.Home)
-                                if (i > 0) nav.push(tabScreens[i])
-                            }
-                        },
-                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .then(if (wide) Modifier.widthIn(max = 560.dp) else Modifier)
-                    )
-                }
+            // Téléphone : barre de navigation en bas, en verre ou en couleur (Réglages, Apparence)
+            if (phoneTab >= 0) {
+                val tabs = remember { with(com.tvstream.app.ui.components.Ico) { listOf(
+                    com.tvstream.app.ui.components.NavTab("Accueil", HOME), com.tvstream.app.ui.components.NavTab("Recherche", SEARCH),
+                    com.tvstream.app.ui.components.NavTab("Animés", SPARK), com.tvstream.app.ui.components.NavTab("Ma liste", LIST),
+                    com.tvstream.app.ui.components.NavTab("Réglages", SETTINGS)) } }
+                val go = { i: Int -> if (i != phoneTab) { nav.resetTo(Screen.Home); if (i > 0) nav.push(tabScreens[i]) } }
+                val place = Modifier.align(androidx.compose.ui.Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp)
+                    .then(if (wide) Modifier.widthIn(max = 560.dp) else Modifier)
+                if (glass) com.tvstream.app.ui.components.LiquidGlassBar(tabs, phoneTab, go, backdrop, Appearance.glow.run { glow ?: bar }, place)
+                else com.tvstream.app.ui.components.GlassNavBar(tabs, phoneTab, go, place)
             }
             // TV : un téléphone veut copier les profils
             com.tvstream.app.data.Cast.profileAsk?.let { a ->

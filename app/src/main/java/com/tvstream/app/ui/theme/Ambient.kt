@@ -1,12 +1,15 @@
 package com.tvstream.app.ui.theme
 
 import android.content.Context
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -19,7 +22,9 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -43,7 +48,7 @@ object Ambient {
         if (image == null) return
         val app = ctx.applicationContext
         job = scope.launch {
-            delay(220)
+            delay(if (com.tvstream.app.BuildConfig.IS_TV) 420 else 220)
             tint = known[image] ?: read(app, image)?.also { known[image] = it } ?: return@launch
         }
     }
@@ -85,11 +90,18 @@ class AmbientState(val bg: State<Color>, val mid: State<Color>)
 
 @Composable
 fun rememberAmbient(): AmbientState {
-    val t = Ambient.tint
-    return AmbientState(
-        animateColorAsState(t.bg, tween(700), label = "ambientBg"),
-        animateColorAsState(t.mid, tween(700), label = "ambientMid"),
-    )
+    // la couleur est suivie hors de la composition : lue ici, chaque changement d'affiche recomposait toute la page
+    val bg = remember { Animatable(Ambient.tint.bg) }
+    val mid = remember { Animatable(Ambient.tint.mid) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { Ambient.tint }.collectLatest { t ->
+            coroutineScope {
+                launch { bg.animateTo(t.bg, tween(700)) }
+                launch { mid.animateTo(t.mid, tween(700)) }
+            }
+        }
+    }
+    return remember { AmbientState(bg.asState(), mid.asState()) }
 }
 
 /** Fond d'écran : couleur sombre de l'affiche et halo en haut. */

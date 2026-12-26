@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -122,7 +124,23 @@ fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, conte
             .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 1f to Color.Transparent))
             .padding(horizontal = 40.dp),
     ) {
-        ArasakaWordmark(Modifier.align(Alignment.CenterStart).height(20.dp).width(124.dp))
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            // Discord, tout à gauche : ◀ depuis la loupe
+            if (com.tvstream.app.BuildConfig.DISCORD) {
+                var df by remember { mutableStateOf(false) }
+                val grow by androidx.compose.animation.core.animateFloatAsState(if (df) 1.12f else 1f, label = "discord")
+                Box(
+                    Modifier.graphicsLayer { scaleX = grow; scaleY = grow }.clip(RoundedCornerShape(50))
+                        .focusProperties { down = content(); right = selectedFr }
+                        .onFocusChanged { df = it.isFocused }
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { nav.push(Screen.Discord) }
+                        .background(if (df) com.tvstream.app.ui.theme.Ambient.tint.accent else Color.Transparent)
+                        .padding(3.dp),
+                ) { com.tvstream.app.ui.screens.DiscordBadge(32.dp) }
+                Spacer(Modifier.width(9.dp))
+            }
+            ArasakaWordmark(Modifier.height(20.dp).width(118.dp))
+        }
         // en arrivant dans la barre (flèche haut), le focus revient sur l'onglet actif
         Row(Modifier.align(Alignment.Center).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.5f)).padding(3.dp)
             .focusProperties { @Suppress("DEPRECATION") enter = { selectedFr } }   // toujours l'onglet actif en entrant
@@ -130,9 +148,8 @@ fun TvTopBar(nav: Navigator, selected: Int, modifier: Modifier = Modifier, conte
             ORDER.forEach { i ->
                 var focused by remember { mutableStateOf(false) }
                 val on = i == selected
-                val accent = com.tvstream.app.ui.theme.Ambient.tint.accent
                 val bg by animateColorAsState(
-                    when { focused -> accent; on -> TvColors.Ivory; else -> Color.Transparent }, label = "tabBg")
+                    when { focused -> com.tvstream.app.ui.theme.Ambient.tint.accent; on -> TvColors.Ivory; else -> Color.Transparent }, label = "tabBg")
                 val fg = if (focused || on) TvColors.Ink else TvColors.Text
                 Box(
                     Modifier.clip(RoundedCornerShape(50))

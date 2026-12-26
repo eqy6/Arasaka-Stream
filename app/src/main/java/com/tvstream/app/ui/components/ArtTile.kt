@@ -98,7 +98,7 @@ fun MosaicBlock(
     focusKey: String?,
     onFocus: (String) -> Unit,
     onOpen: (MediaItem) -> Unit,
-    entry: (key: String, leftmost: Boolean) -> androidx.compose.ui.focus.FocusRequester? = { _, _ -> null },
+    entry: @Composable (key: String, leftmost: Boolean) -> androidx.compose.ui.focus.FocusRequester? = { _, _ -> null },
 ) {
     val leftmost = if (flip) items.getOrNull(1) ?: items[0] else items[0]
     @Composable

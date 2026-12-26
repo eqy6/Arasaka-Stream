@@ -82,7 +82,8 @@ fun TvFocusable(
     Box(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .then(if (focused) Modifier.shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
+            // TV : ombre noire presque invisible sur fond sombre, mais coûteuse à dessiner
+            .then(if (focused && !com.tvstream.app.BuildConfig.IS_TV) Modifier.shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
             .clip(shape)
             .border(if (focused) 3.dp else 0.dp, if (focused) com.tvstream.app.ui.theme.Ambient.tint.accent else Color.Transparent, shape)
             .focusRequester(fr)
@@ -225,7 +226,7 @@ fun <T> OverFade(target: T, modifier: Modifier = Modifier, ms: Int = 450, label:
 
 /**
  * Titre affiché par un bandeau : il ne change que lorsque ses images sont prêtes (1,5 s au plus),
- * et les images de tous les titres du bandeau sont préparées d'avance.
+ * et celles du titre suivant sont préparées d'avance.
  */
 @Composable
 fun rememberReadyItem(items: List<MediaItem>, idx: Int): MediaItem {
@@ -243,7 +244,11 @@ fun rememberReadyItem(items: List<MediaItem>, idx: Int): MediaItem {
         if (it != shown) kotlinx.coroutines.withTimeoutOrNull(1500) { prepare(it) }
         shown = it
     }
-    LaunchedEffect(items) { items.forEach { runCatching { prepare(it) } } }
+    // seulement le suivant : préparer tout le bandeau d'un coup faisait ramer l'accueil à l'ouverture
+    LaunchedEffect(items, idx) {
+        kotlinx.coroutines.delay(2500)
+        runCatching { prepare(items[(idx + 1) % items.size]) }
+    }
     return shown
 }
 
@@ -325,6 +330,8 @@ fun ResumeCard(
     }
 }
 
+private val SPACES = Regex("""[\s ]+""")
+
 /** Bouton / puce texte focalisable. */
 @Composable
 fun Chip(
@@ -365,7 +372,7 @@ fun Chip(
                 Spacer(Modifier.width(8.dp))
             }
             // espaces / retours à la ligne du site (sinon le texte « remplit » le bouton et n'est plus centré)
-            val clean = remember(text) { text.replace(Regex("""[\s ]+"""), " ").trim() }
+            val clean = remember(text) { text.replace(SPACES, " ").trim() }
             Text(
                 clean, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 textAlign = if (fill) TextAlign.Center else null,

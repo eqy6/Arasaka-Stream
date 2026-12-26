@@ -1,0 +1,7 @@
+HSPLcom/tvstream/app/ui/**->**(**)**
+HSPLcom/tvstream/app/data/**->**(**)**
+HSPLcom/tvstream/app/App;->**(**)**
+HSPLcoil/**->**(**)**
+Lcom/tvstream/app/ui/**;
+Lcom/tvstream/app/data/**;
+Lcoil/**;

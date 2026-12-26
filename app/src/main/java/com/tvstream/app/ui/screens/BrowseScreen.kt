@@ -90,7 +90,7 @@ fun BrowseScreen(entry: Entry, screen: Screen.Browse) {
             "Ouvrir en mode web" to { PlayerActivity.start(ctx, screen.url, null, PlayerActivity.MODE_WEB) },
         ))
         else -> {
-            val grid = rememberLazyGridState()
+            val grid = com.tvstream.app.ui.components.rememberTvGridState()
             // téléphone : rien ne prend le focus en faisant défiler, c'est la position à l'écran qui charge la suite
             LaunchedEffect(grid) {
                 snapshotFlow {
@@ -144,16 +144,19 @@ fun MediaGrid(
         // listes texte (derniers épisodes) : tuile large, donc plusieurs colonnes
         itemsIndexed(items, key = { _, it -> it.url }, span = { _, it -> GridItemSpan(if (!it.isTextOnly) 1 else if (maxLineSpan >= 6) 3 else maxLineSpan) }) { i, item ->
             val key = "g|${item.url}"
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val card: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { w ->
                 PosterCard(
                     item,
                     onClick = { nav.push(Screen.Detail(item.url, item.title, item.poster)) },
-                    width = if (tv) 126.dp else maxWidth,
+                    width = w,
                     requestInitialFocus = entry.focusKey == key || (focusFirst && entry.focusKey == null && i == 0),
                     titleLines = if (tv) 2 else 3,
                     onFocused = { entry.focusKey = key; onItemFocused(i) },
                 )
             }
+            // TV : largeur connue d'avance, pas besoin de mesurer chaque case (BoxWithConstraints est lent)
+            if (tv) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { card(126.dp) }
+            else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { card(maxWidth) }
         }
     }
 }

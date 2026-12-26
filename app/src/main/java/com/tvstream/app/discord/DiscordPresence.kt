@@ -48,7 +48,7 @@ object DiscordPresence {
     private val appId get() = BuildConfig.DISCORD_APP_ID
 
     /** Le SDK est-il dans cet APK et chargé ? */
-    var available = false; private set
+    var available by mutableStateOf(false); private set
     private var started = false
 
     // état lu par l'écran des réglages
@@ -66,6 +66,7 @@ object DiscordPresence {
     private var connectAt = 0L
     private var refreshTry = 0L
     private var nextId = 1L
+    private var idle = 0
 
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("discord", Context.MODE_PRIVATE)
@@ -77,16 +78,22 @@ object DiscordPresence {
     fun attach(activity: Activity) {
         if (!BuildConfig.DISCORD || started) return
         started = true
-        available = runCatching {
-            System.loadLibrary("discord_partner_sdk")
-            System.loadLibrary("arasaka_discord")
-            Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
-                .getMethod("setEngineActivity", Activity::class.java).invoke(null, activity)
-            true
-        }.onFailure { Log.w(TAG, "SDK Discord indisponible", it) }.getOrDefault(false)
-        if (!available) return
-        exec.execute { DiscordNative.init(appId.toLong()) }
-        exec.scheduleWithFixedDelay({ runCatching { loop() }.onFailure { Log.w(TAG, "boucle", it) } }, 500, 250, TimeUnit.MILLISECONDS)
+        // la bibliothèque est grosse : lue hors du fil de l'interface, une fois le premier écran affiché
+        exec.schedule({
+            val loaded = runCatching { System.loadLibrary("discord_partner_sdk"); System.loadLibrary("arasaka_discord") }
+                .onFailure { Log.w(TAG, "SDK Discord indisponible", it) }.isSuccess
+            if (loaded) activity.runOnUiThread {
+                available = runCatching {
+                    Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
+                        .getMethod("setEngineActivity", Activity::class.java).invoke(null, activity)
+                    true
+                }.onFailure { Log.w(TAG, "SDK Discord indisponible", it) }.getOrDefault(false)
+                if (available) {
+                    exec.execute { DiscordNative.init(appId.toLong()) }
+                    exec.scheduleWithFixedDelay({ runCatching { loop() }.onFailure { Log.w(TAG, "boucle", it) } }, 500, 250, TimeUnit.MILLISECONDS)
+                }
+            }
+        }, 1500, TimeUnit.MILLISECONDS)
     }
 
     fun enable(on: Boolean) {
@@ -127,6 +134,8 @@ object DiscordPresence {
     // ---------- boucle du SDK (fil exec) ----------
 
     private fun loop() {
+        // rien à montrer et pas connecté : le SDK se repose (il tournait 4 fois par seconde pendant toute la navigation)
+        if (current != null || DiscordNative.status() != 0) idle = 0 else if (++idle > 40) return
         DiscordNative.tick()
         val err = if (DiscordNative.lastResult() < 0) DiscordNative.lastError().ifEmpty { "refusée" } else null
         if (err != error) error = err

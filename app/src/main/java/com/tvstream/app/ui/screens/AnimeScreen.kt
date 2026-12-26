@@ -59,7 +59,7 @@ private fun AnimeContent(entry: Entry, home: HomeData) {
     val tv = com.tvstream.app.ui.LocalIsTv.current
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     com.tvstream.app.ui.components.TopGlow()
-    LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(),
+    LazyColumn(Modifier.fillMaxSize(), state = com.tvstream.app.ui.components.rememberTvListState(),
         contentPadding = PaddingValues(bottom = 48.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)) {
         if (!tv) item(key = "head") {
             // téléphone : en-tête + raccourcis qui passent à la ligne

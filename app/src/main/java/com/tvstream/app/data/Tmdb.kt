@@ -38,7 +38,10 @@ object Tmdb {
     private var isOn: () -> Boolean = { true }
     private lateinit var sp: Store
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
-    private val gate = Semaphore(4)
+    private val gate = Semaphore(6)
+    /** Affiche et image large données par la recherche (« tv/id ») : pas besoin de demander toute la fiche pour une carte. */
+    private val art = ConcurrentHashMap<String, Pair<String?, String?>>()
+    private fun artKey(id: Int, tv: Boolean) = "${if (tv) "tv" else "movie"}/$id"
     private val infos = ConcurrentHashMap<String, Info>()
     /** Infos déjà obtenues, par adresse de fiche du site (affichage immédiat, sans repasser par un état vide). */
     private val byUrl = ConcurrentHashMap<String, Info>()
@@ -56,13 +59,20 @@ object Tmdb {
 
     // ------------------------------------------------------------ titres du site → recherche TMDB
     private val SEASON = Regex("""(?i)\bsaison\s*(\d+)""")
+    // préparées une fois : elles servent pour chaque carte affichée
+    private val CLEAN_SEASON = Regex("""(?i)[-–:]?\s*saison\s*\d+.*$""")
+    private val CLEAN_LANG = Regex("""(?i)\((vf|vostfr|vff|vfq|french|truefrench)\)""")
+    private val CLEAN_WORD = Regex("""(?i)\b(vostfr|truefrench)\b""")
+    private val CLEAN_YEAR = Regex("""\(\s*(19|20)\d{2}\s*\)""")
+    private val URL_TV = Regex("""saison-?\d|^s[ée]rie""")
+    private val SEASON_ANY = Regex("""(?i)\bsaison[\s-]*(\d+)""")
+    private val YEAR_TITLE = Regex("""\(\s*((?:19|20)\d{2})\s*\)""")
+    private val YEAR_URL = Regex("""-((?:19|20)\d{2})\.html""")
+    private val EPISODE_WORD = Regex("(?i)[ée]pisode")
 
     /** « Dragon Ball Super: Beerus - Saison 1 (VF) » → « Dragon Ball Super: Beerus ». */
     fun cleanTitle(raw: String): String = raw
-        .replace(Regex("""(?i)[-–:]?\s*saison\s*\d+.*$"""), "")
-        .replace(Regex("""(?i)\((vf|vostfr|vff|vfq|french|truefrench)\)"""), "")
-        .replace(Regex("""(?i)\b(vostfr|truefrench)\b"""), "")
-        .replace(Regex("""\(\s*(19|20)\d{2}\s*\)"""), "")
+        .replace(CLEAN_SEASON, "").replace(CLEAN_LANG, "").replace(CLEAN_WORD, "").replace(CLEAN_YEAR, "")
         .trim().trimEnd('-', '–', ':', ' ')
 
     fun seasonOf(raw: String): Int = SEASON.find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 1
@@ -71,7 +81,7 @@ object Tmdb {
     internal fun tvFromUrl(url: String): Boolean? {
         val path = url.substringAfter("://").substringAfter('/').lowercase()
         return when {
-            Regex("""saison-?\d|^s[ée]rie""").containsMatchIn(path) -> true
+            URL_TV.containsMatchIn(path) -> true
             path.startsWith("film") -> false
             else -> null
         }
@@ -79,12 +89,12 @@ object Tmdb {
 
     /** Saison citée dans le titre, le sous-titre de la carte ou l'adresse. */
     internal fun seasonIn(vararg texts: String?): Int? = texts.firstNotNullOfOrNull { t ->
-        t?.let { Regex("""(?i)\bsaison[\s-]*(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+        t?.let { SEASON_ANY.find(it)?.groupValues?.get(1)?.toIntOrNull() }
     }
 
     internal fun yearIn(title: String, url: String): String? =
-        Regex("""\(\s*((?:19|20)\d{2})\s*\)""").find(title)?.groupValues?.get(1)
-            ?: Regex("""-((?:19|20)\d{2})\.html""").find(url)?.groupValues?.get(1)
+        YEAR_TITLE.find(title)?.groupValues?.get(1)
+            ?: YEAR_URL.find(url)?.groupValues?.get(1)
 
     private fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
         .replace(Regex("""\p{M}+"""), "").replace("&", "and").replace(Regex("""[^a-z0-9]+"""), " ").trim()
@@ -123,7 +133,11 @@ object Tmdb {
                 else if (halves.any { it in names }) score += 5
                 else if (names.any { it.isNotEmpty() && (it.startsWith(nq) || nq.startsWith(it)) && minOf(it.length, nq.length) * 10 >= maxOf(it.length, nq.length) * 7 }) score += 5
                 if (y != null && date.isNotEmpty() && kotlin.math.abs((date.toIntOrNull() ?: 0) - y.toInt()) <= 1) score += 4
-                if (score >= (if (y != null) 9 else 10) && score > bestScore) { bestScore = score; best = o.getInt("id") to t }
+                if (score >= (if (y != null) 9 else 10) && score > bestScore) {
+                    bestScore = score; best = o.getInt("id") to t
+                    fun path(k: String) = o.optString(k).takeIf { it.isNotBlank() && it != "null" }
+                    art[artKey(o.getInt("id"), t)] = path("poster_path") to path("backdrop_path")
+                }
             }
             return best?.let { Match(it.first, it.second, exact > 1) }
         }
@@ -300,11 +314,17 @@ object Tmdb {
     suspend fun poster(item: MediaItem): String? {
         if (!enabled) return null
         sp.get("p|${item.url}")?.let { return it.takeIf { p -> p != "-" } }
+        return withContext(Dispatchers.Default) { findPoster(item) }       // hors du fil de l'interface
+    }
+
+    private suspend fun findPoster(item: MediaItem): String? {
         val season = seasonIn(item.title, item.subtitle, item.url)
-        val tv = tvFromUrl(item.url) ?: if (season != null || item.subtitle?.contains(Regex("(?i)[ée]pisode")) == true) true else null
+        val tv = tvFromUrl(item.url) ?: if (season != null || item.subtitle?.contains(EPISODE_WORD) == true) true else null
         val key = "c|${item.url}"
         val m = matchCached(key, item.title, yearIn(item.title, item.url), tv, item.url)
-        val p = m?.let { info(it.first, it.second) }?.let { posterOf(it, season) }
+        // saison précise : son affiche est dans la fiche complète ; sinon celle de la recherche suffit
+        val quick = if (season == null) m?.let { art[artKey(it.first, it.second)]?.first } else null
+        val p = img(quick, "w342") ?: m?.let { info(it.first, it.second) }?.let { posterOf(it, season) }
         // réseau absent : rien n'est gardé, on réessaiera
         if (p != null || sp.get("m|$key") == "-") sp.put("p|${item.url}", p ?: "-")
         return p
@@ -333,10 +353,16 @@ object Tmdb {
     suspend fun backdrop(item: MediaItem): String? {
         if (!enabled) return null
         sp.get("b|${item.url}")?.let { return it.takeIf { b -> b != "-" } }
+        return withContext(Dispatchers.Default) { findBackdrop(item) }
+    }
+
+    private suspend fun findBackdrop(item: MediaItem): String? {
         val tv = tvFromUrl(item.url)
-            ?: if (seasonIn(item.title, item.subtitle, item.url) != null || item.subtitle?.contains(Regex("(?i)[ée]pisode")) == true) true else null
+            ?: if (seasonIn(item.title, item.subtitle, item.url) != null || item.subtitle?.contains(EPISODE_WORD) == true) true else null
         val key = "c|${item.url}"
-        val inf = matchCached(key, item.title, yearIn(item.title, item.url), tv, item.url)?.let { info(it.first, it.second) }
+        val m = matchCached(key, item.title, yearIn(item.title, item.url), tv, item.url)
+        m?.let { art[artKey(it.first, it.second)]?.second }?.let { path -> return img(path, "w780").also { sp.put("b|${item.url}", it!!) } }
+        val inf = m?.let { info(it.first, it.second) }
         val b = inf?.backdrop?.replace("/w1280/", "/w780/")
         if (inf != null || sp.get("m|$key") == "-") sp.put("b|${item.url}", b ?: "-")
         return b

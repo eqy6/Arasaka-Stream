@@ -12,6 +12,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.unit.dp
 
 /**
  * TV : en arrivant dans une rangée (▲ ou ▼), on se place sur la carte la plus à gauche,
@@ -26,9 +27,12 @@ class RowEntry(tv: Boolean, state: LazyListState, initial: String?) {
     val modifier: Modifier = if (!tv) Modifier
         else Modifier.focusProperties { @Suppress("DEPRECATION") enter = { fr } }.focusGroup()
 
-    /** À donner à chaque carte : [leftmost] = carte la plus à gauche de l'élément n° [i] de la rangée. */
-    fun at(key: String, i: Int, leftmost: Boolean = true): FocusRequester? =
-        if (last?.let { it == key } ?: (leftmost && i == first)) fr else null
+    /** Seules la carte quittée et la carte choisie sont redessinées (avant : toutes celles à l'écran). À donner à chaque carte : [leftmost] = carte la plus à gauche de l'élément n° [i] de la rangée. */
+    @Composable
+    fun at(key: String, i: Int, leftmost: Boolean = true): FocusRequester? {
+        val mine by remember(this, key, i, leftmost) { derivedStateOf { last?.let { it == key } ?: (leftmost && i == first) } }
+        return if (mine) fr else null
+    }
 
     /** À appeler quand une carte prend le focus. */
     fun focused(key: String) { last = key }
@@ -40,3 +44,19 @@ fun rememberRowEntry(state: LazyListState, focusKey: String?, owns: (String) -> 
     val tv = com.tvstream.app.ui.LocalIsTv.current
     return remember(state) { RowEntry(tv, state, focusKey?.takeIf(owns)) }
 }
+
+/** Position d'une page à rangées. TV : les rangées juste au-dessus et en dessous de l'écran restent prêtes. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun rememberTvListState(): LazyListState =
+    if (com.tvstream.app.ui.LocalIsTv.current) androidx.compose.foundation.lazy.rememberLazyListState(
+        cacheWindow = androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(ahead = 400.dp, behind = 700.dp))
+    else androidx.compose.foundation.lazy.rememberLazyListState()
+
+/** Position d'une grille d'affiches, avec la même réserve sur TV. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun rememberTvGridState(): androidx.compose.foundation.lazy.grid.LazyGridState =
+    if (com.tvstream.app.ui.LocalIsTv.current) androidx.compose.foundation.lazy.grid.rememberLazyGridState(
+        cacheWindow = androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(ahead = 260.dp, behind = 260.dp))
+    else androidx.compose.foundation.lazy.grid.rememberLazyGridState()

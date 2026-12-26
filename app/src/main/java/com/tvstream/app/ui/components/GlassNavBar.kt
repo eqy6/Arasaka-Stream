@@ -39,17 +39,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tvstream.app.ui.theme.TvColors
 
 data class NavTab(val label: String, val icon: String)
 
 /**
- * Barre de navigation « liquid glass » (téléphone).
+ * Barre de navigation en couleur pleine (téléphone) ; la version en verre est dans LiquidGlassBar.kt.
  * La bulle de sélection se déplace avec deux ressorts : le bord avant est rapide, le bord arrière plus lent,
  * donc elle s'étire comme un liquide puis se rétracte avec un léger rebond (et s'aplatit un peu en s'étirant).
  */
 @Composable
-fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, color: com.tvstream.app.ui.theme.BarColor = com.tvstream.app.ui.theme.Appearance.color) {
     val shape = RoundedCornerShape(34.dp)
     // bords de la bulle, en nombre d'onglets (0 = bord gauche de la barre)
     val leftA = remember { androidx.compose.animation.core.Animatable(selected.toFloat()) }
@@ -71,8 +70,8 @@ fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modi
             .height(70.dp)
             .shadow(30.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(shape)
-            // ivoire plein, lisible sur toutes les affiches
-            .background(TvColors.Ivory)
+            // couleur pleine, lisible sur toutes les affiches
+            .background(color.bar)
     ) {
         val tabW = maxWidth / tabs.size
         // largeur jamais sous 80 % d'un onglet, jamais hors de la barre (rebond des ressorts)
@@ -93,7 +92,7 @@ fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modi
                 .padding(horizontal = 3.dp, vertical = 7.dp)
                 .graphicsLayer { scaleY = squash }
                 .clip(RoundedCornerShape(28.dp))
-                .background(TvColors.Ink)
+                .background(color.bubble)
         )
 
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -110,13 +109,13 @@ fun GlassNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit, modi
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    LineIcon(t.icon, if (sel) TvColors.Ivory else TvColors.Ink, 22.dp)
+                    LineIcon(t.icon, if (sel) color.onBubble else color.content, 22.dp)
                     // taille du texte adaptée à la largeur de l'onglet (« Recherche », « Réglages » ne débordent plus)
                     androidx.compose.foundation.text.BasicText(
                         t.label, maxLines = 1, softWrap = false,
                         style = androidx.compose.ui.text.TextStyle(
                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            color = if (sel) TvColors.Ivory else TvColors.Ink,
+                            color = if (sel) color.onBubble else color.content,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         ),
                         autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 11.sp, stepSize = 0.25.sp),

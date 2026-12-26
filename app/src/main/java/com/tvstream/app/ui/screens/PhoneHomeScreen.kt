@@ -75,7 +75,11 @@ internal fun PhoneHomeContent(entry: Entry, home: HomeData) {
     ) {
         item(key = "ptop") {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = LocalDims.current.pad, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                ArasakaWordmark(Modifier.width(170.dp).height(30.dp))
+                if (com.tvstream.app.BuildConfig.DISCORD) {
+                    DiscordBadge(40.dp, Modifier.clip(CircleShape).clickable(onClickLabel = "Arasaka sur Discord") { nav.push(Screen.Discord) })
+                    Spacer(Modifier.width(12.dp))
+                }
+                ArasakaWordmark(Modifier.width(150.dp).height(28.dp))
                 Spacer(Modifier.weight(1f))
                 Profiles.current?.let { p ->
                     Avatar(p.avatar, 40.dp, Modifier.clip(CircleShape).clickable(onClickLabel = "Changer de profil") { nav.resetTo(Screen.Profiles) })

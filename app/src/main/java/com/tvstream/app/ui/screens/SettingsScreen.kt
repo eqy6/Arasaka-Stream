@@ -32,7 +32,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.tvstream.app.BuildConfig
 import com.tvstream.app.data.Cast
-import com.tvstream.app.discord.DiscordPresence
 import com.tvstream.app.data.DomainResolver
 import com.tvstream.app.data.Http
 import com.tvstream.app.data.Prefs
@@ -62,12 +61,12 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen() {
     val pages = buildList<Pair<String, @Composable () -> Unit>> {
+        if (!LocalIsTv.current) add("Apparence" to { AppearanceSettings() })
         add("Lecture" to { PlaybackSettings() })
         add("Alertes" to { AlertSettings() })
         add("Profil" to { ProfileSettings() })
         add("Sites" to { SiteSettings() })
         add("Application" to { AppSettings() })
-        if (BuildConfig.DISCORD) add("Discord" to { DiscordSettings() })
     }
     // tablette à l'horizontale : deux colonnes (les adresses des sites et l'application à droite)
     if (com.tvstream.app.ui.LocalWide.current) {
@@ -287,52 +286,4 @@ private fun AppSettings() {
     status?.let { Note(it) }
     if (BuildConfig.IS_TV) Note("Depuis le téléphone : ouvre une fiche, puis « Regarder sur la TV ». Si cette TV n'apparaît pas, ajoute-la avec son adresse : " +
         (Cast.localIp() ?: "inconnue, vérifie le réseau"))
-}
-
-@Composable
-private fun DiscordSettings() {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val tv = LocalIsTv.current
-    var linked by remember { mutableStateOf(DiscordPresence.linked) }
-    var code by remember { mutableStateOf<DiscordPresence.DeviceCode?>(null) }
-    var status by remember { mutableStateOf<String?>(null) }
-    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-    SettingRow("Afficher ce que je regarde", "Sur ton profil Discord : titre, épisode, affiche, temps écoulé et un lien vers la page GitHub de l'app. Jamais le site ni le lecteur.",
-        on = DiscordPresence.enabled) { DiscordPresence.enable(!DiscordPresence.enabled) }
-    if (!DiscordPresence.available) Note("La présence Discord n'a pas pu démarrer sur cet appareil.")
-
-    if (linked) {
-        SettingRow("Compte Discord relié", value = DiscordPresence.userName ?: "Oui") {}
-        SettingRow("Délier le compte") { DiscordPresence.unlink(); linked = false; status = "Compte délié." }
-    } else {
-        SettingRow(if (code == null) "Relier mon compte Discord" else "Nouveau code",
-            if (tv) "Un code à valider depuis ton téléphone ou ton PC." else "Facultatif si l'app Discord est installée sur ce téléphone.") {
-            job?.cancel()
-            code = null
-            status = "Demande d'un code…"
-            job = scope.launch {
-                val c = runCatching { DiscordPresence.startLink() }.getOrElse { status = "Liaison impossible : ${it.message}"; return@launch }
-                code = c
-                status = null
-                val err = DiscordPresence.finishLink(c)
-                code = null
-                if (err == null) { linked = true; status = "C'est relié" + (DiscordPresence.userName?.let { " : $it" } ?: "") + "." }
-                else status = err
-            }
-        }
-        code?.let { c ->
-            Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Va sur ${c.url.removePrefix("https://")} et entre ce code :", style = MaterialTheme.typography.bodyLarge, color = TvColors.Text)
-                Text(c.userCode, style = MaterialTheme.typography.displaySmall, color = TvColors.Ivory)
-                Text("En attente de la validation…", style = MaterialTheme.typography.bodyMedium, color = TvColors.Text.copy(alpha = 0.7f))
-            }
-            if (!tv) SettingRow("Ouvrir la page Discord") {
-                runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(c.fullUrl ?: c.url))) }
-            }
-        }
-    }
-    status?.let { Note(it) }
-    DiscordPresence.error?.let { Note("Dernier refus de Discord : $it") }
 }

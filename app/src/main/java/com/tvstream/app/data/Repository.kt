@@ -47,8 +47,10 @@ object Repository {
         prefetchScope.launch {
             val h = runCatching { home() }.getOrNull() ?: return@launch
             val loader = coil.Coil.imageLoader(app)
-            h.sections.take(5).flatMap { it.items.take(12) }.mapNotNull { it.poster }.distinct().forEach { url ->
-                loader.enqueue(coil.request.ImageRequest.Builder(app).data(url).build())
+            // l'affiche que la carte montrera vraiment (TMDB si elle est connue), à sa taille : avant, 60 images du site
+            // étaient chargées en entier au moment où l'accueil s'ouvre, souvent sans jamais servir
+            h.sections.take(3).flatMap { it.items.take(8) }.mapNotNull { m -> Tmdb.cachedPosterState(m.url)?.ifEmpty { m.poster } }.distinct().forEach { url ->
+                loader.enqueue(coil.request.ImageRequest.Builder(app).data(url).size(300, 450).build())
             }
             h.sections.firstOrNull { s -> s.items.count { it.poster != null } >= 3 }?.items?.take(3)?.forEach { runCatching { detail(it.url) } }
             // puis, une fois l'accueil affiché, les 1res pages Films / Séries (l'une après l'autre, sans gêner l'accueil)

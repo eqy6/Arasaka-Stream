@@ -73,7 +73,7 @@ fun WatchListScreen(entry: Entry) {
     }
     val tv = com.tvstream.app.ui.LocalIsTv.current
     // une position de défilement par onglet
-    val grid = key(seen) { androidx.compose.foundation.lazy.grid.rememberLazyGridState() }
+    val grid = key(seen) { com.tvstream.app.ui.components.rememberTvGridState() }
     MediaGrid(entry, if (seen) "Films vus" else profiles.listName(), items, grid,
         subtitle = if (items.isEmpty()) "Vide pour l'instant" else "${items.size} titre${if (items.size > 1) "s" else ""}",
         header = {

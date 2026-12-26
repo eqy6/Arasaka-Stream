@@ -61,7 +61,14 @@ object Http {
         private set
 
     fun init(ctx: Context) {
-        defaultUa = runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrDefault(DESKTOP_UA)
+        // le demander charge tout le moteur web (lent sur TV) : valeur du dernier lancement, vérifiée ensuite en arrière-plan
+        val saved = Prefs.getString("web_ua")
+        fun ask() = runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrNull()?.also { defaultUa = it; if (it != saved) Prefs.putString("web_ua", it) }
+        if (saved.isNullOrEmpty()) ask()
+        else {
+            defaultUa = saved
+            Thread { Thread.sleep(6_000); ask() }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        }
         client = OkHttpClient.Builder()
             .cookieJar(WebViewCookieJar)
             .followRedirects(true)

@@ -113,7 +113,8 @@ private fun HomeContent(entry: Entry, home: HomeData) {
     if (!com.tvstream.app.ui.LocalIsTv.current) { PhoneHomeContent(entry, home); return }
     val nav = LocalNav.current
     val ctx = LocalContext.current
-    val listState = rememberLazyListState()
+    // rangées voisines gardées prêtes : descendre ou remonter ne les reconstruit pas
+    val listState = com.tvstream.app.ui.components.rememberTvListState()
     val scope = rememberCoroutineScope()
     val barFocus = com.tvstream.app.ui.LocalBarFocus.current
 
@@ -125,7 +126,8 @@ private fun HomeContent(entry: Entry, home: HomeData) {
     LaunchedEffect(items, paused) {
         while (items.isNotEmpty() && !paused) {
             // un film est en cours : le bandeau ne travaille plus derrière
-            if (PlayerActivity.current?.get() != null) { kotlinx.coroutines.delay(3_000); continue }
+            // descendu dans les rangées : il est caché, inutile de charger ses images
+            if (PlayerActivity.current?.get() != null || listState.firstVisibleItemIndex > 0) { kotlinx.coroutines.delay(3_000); continue }
             // fiche du titre suivant préparée pendant l'affichage du titre courant → infos tout de suite
             kotlinx.coroutines.delay(5_000)
             runCatching { Repository.detail(items[(idx + 1) % items.size].url) }
@@ -136,7 +138,7 @@ private fun HomeContent(entry: Entry, home: HomeData) {
     val item = if (items.isEmpty()) null else com.tvstream.app.ui.components.rememberReadyItem(items, idx)
 
     // descendu dans la page : Retour remonte à la barre d'onglets au lieu de quitter l'app
-    val down by remember { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 200 } }
+    val down by remember { androidx.compose.runtime.derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 40 } }
     androidx.activity.compose.BackHandler(enabled = down) {
         scope.launch {
             runCatching { barFocus?.requestFocus() }
@@ -154,19 +156,21 @@ private fun HomeContent(entry: Entry, home: HomeData) {
         }
     }
 
+    val ambient = com.tvstream.app.ui.theme.rememberAmbient()
     Box(Modifier.fillMaxSize().ambientBackground()) {
         if (item != null) HeroBackdrop(item, heroFocused || !down) {
             if (listState.firstVisibleItemIndex > 0) 0f else (1f - listState.firstVisibleItemScrollOffset / 420f).coerceIn(0f, 1f)
         }
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides scrollSpec) {
         LazyColumn(
-            // la page s'efface en passant sous la barre d'onglets (calque seulement quand on est descendu)
+            // la page s'efface en passant sous la barre d'onglets : couleur du fond posée dessus (un calque plein écran faisait ramer les TV)
             Modifier.fillMaxSize()
-                .graphicsLayer { compositingStrategy = if (listState.canScrollBackward) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
                 .drawWithContent {
                     drawContent()
-                    if (listState.canScrollBackward) drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.7f to Color.Transparent, 1f to Color.Black,
-                        endY = 92.dp.toPx()), blendMode = BlendMode.DstIn)
+                    val on = if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 200f).coerceAtMost(1f)
+                    val h = 92.dp.toPx()
+                    if (on > 0f) ambient.bg.value.let { c -> drawRect(Brush.verticalGradient(0f to c.copy(alpha = on), 0.7f to c.copy(alpha = on * 0.94f), 1f to c.copy(alpha = 0f), endY = h),
+                        size = androidx.compose.ui.geometry.Size(size.width, h)) }
                 },
             state = listState, contentPadding = PaddingValues(bottom = 48.dp)
         ) {
@@ -212,7 +216,7 @@ private fun HeroBackdrop(item: MediaItem, active: Boolean, visible: () -> Float)
     val ambient = com.tvstream.app.ui.theme.rememberAmbient()
     val lead = com.tvstream.app.ui.components.rememberTmdbInfo(item.url)?.backdrop ?: com.tvstream.app.ui.components.rememberPoster(item)
     LaunchedEffect(lead, active) { if (active) com.tvstream.app.ui.theme.Ambient.follow(ctx, lead) }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = visible() }) {
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = visible(); compositingStrategy = CompositingStrategy.ModulateAlpha }) {
         com.tvstream.app.ui.components.OverFade(item, Modifier.fillMaxSize(), 800, "heroBg") { it ->
             val bg = com.tvstream.app.ui.components.rememberTmdbInfo(it.url)?.backdrop
             Box(Modifier.fillMaxSize().background(TvColors.Bg)) {
