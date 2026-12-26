@@ -63,6 +63,8 @@ class PlayerActivity : Activity() {
         private const val EXTRA_META = "meta"
         private const val EXTRA_SEEK = "seek"
         private const val EXTRA_PL_FIRST = "plFirst"
+        private const val EXTRA_TRIED = "tried"
+        private const val EXTRA_NOTE = "note"
         /** Domaines du lecteur Vidora (pas des pubs). */
         private val VIDORA_HOSTS = listOf("vidora.ac", "hls.lol")
 
@@ -70,7 +72,7 @@ class PlayerActivity : Activity() {
         @Volatile var current: java.lang.ref.WeakReference<PlayerActivity>? = null
 
         /** Lecture suivie (profil) : reprise, progression, déjà vu. */
-        fun startWatch(ctx: Context, meta: WatchMeta, seek: Double = 0.0) {
+        fun startWatch(ctx: Context, meta: WatchMeta, seek: Double = 0.0, tried: Set<String> = emptySet(), note: String? = null) {
             val direct = meta.playerUrl?.takeIf { meta.playerClick == null }
             ctx.startActivity(Intent(ctx, PlayerActivity::class.java).apply {
                 if (ctx !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -86,6 +88,7 @@ class PlayerActivity : Activity() {
                 putExtra(EXTRA_META, Profiles.metaToJson(meta).toString())
                 putExtra(EXTRA_SEEK, seek)
                 putExtra(EXTRA_PL_FIRST, meta.playerIndex == 0)
+                putStringArrayListExtra(EXTRA_TRIED, ArrayList(tried)); putExtra(EXTRA_NOTE, note)
             })
         }
 
@@ -113,6 +116,7 @@ class PlayerActivity : Activity() {
     private lateinit var hint: TextView
     private lateinit var overlay: TextView
     private lateinit var nextBox: TextView
+    private lateinit var introBox: TextView
     private var driverStarted = false
     private var meta: WatchMeta? = null
     private var seekTo = 0.0
@@ -211,7 +215,7 @@ class PlayerActivity : Activity() {
         root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overlay = TextView(this).apply {
             setTextColor(0xFFFFFFFF.toInt()); textSize = 22f; gravity = android.view.Gravity.CENTER
-            setBackgroundColor(0xFF000000.toInt()); text = "Chargement du lecteur…"
+            setBackgroundColor(0xFF000000.toInt()); text = intent.getStringExtra(EXTRA_NOTE) ?: "Chargement du lecteur…"
             visibility = if (mode == MODE_PAGE) View.VISIBLE else View.GONE
         }
         root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -225,6 +229,16 @@ class PlayerActivity : Activity() {
             setOnClickListener { launchNext() }
         }
         root.addView(nextBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.BOTTOM or android.view.Gravity.END).apply { bottomMargin = (resources.displayMetrics.heightPixels * 0.17f).toInt(); marginEnd = 64 })
+        introBox = TextView(this).apply {
+            setTextColor(0xFF14161B.toInt()); textSize = 18f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xFFF4EFE6.toInt()); cornerRadius = 28 * resources.displayMetrics.density }
+            val d = resources.displayMetrics.density
+            setPadding((26 * d).toInt(), (14 * d).toInt(), (26 * d).toInt(), (14 * d).toInt())
+            visibility = View.GONE
+            setOnClickListener { introOk() }
+        }
+        root.addView(introBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             android.view.Gravity.BOTTOM or android.view.Gravity.END).apply { bottomMargin = (resources.displayMetrics.heightPixels * 0.17f).toInt(); marginEnd = 64 })
         setContentView(root)
         ui.postDelayed(hideHint, 6000)
@@ -268,6 +282,7 @@ class PlayerActivity : Activity() {
             // Vidora : son serveur (hls.lol) fournit les sources et la vidéo, sinon « No streams found »
             if (Uri.parse(startUrl).host?.endsWith("vidora.ac") == true) VIDORA_HOSTS.forEach { trustHost(it) }
             mode = MODE_THEATER
+            playerSrc = startUrl
             overlay.visibility = View.VISIBLE
             val html = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
                 <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>
@@ -276,7 +291,7 @@ class PlayerActivity : Activity() {
             // Fluxora : on garde « Chargement du lecteur… » pendant l'ouverture automatique de la pub en fond
             // (sinon son gate « Lire maintenant » apparaîtrait) ; on laisse un peu plus de temps au déblocage.
             if (!isFluxora) ui.postDelayed({ if (!videoDetected) overlay.visibility = View.GONE }, 4000)
-            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) fallbackToWeb() }, if (isFluxora) 45_000 else 35_000)
+            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) stuck() }, if (isFluxora) 45_000 else 35_000)
         } else {
             val headers = HashMap<String, String>()
             if (referer != null) headers["Referer"] = referer
@@ -303,14 +318,12 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             android.util.Log.i("TVStream", "VIDEO_OK mode=$mode")
             videoDetected = true
-            // Vidora / Fluxora : la page a toujours une balise vidéo, même sans source → réussite seulement quand la vidéo avance
-            if (!isEmbed) recordOutcome(true)
             ui.post {
                 if (playing) { cursor.shown = false; js("theater", 1) }
                 if (isFluxora) js("fluxStop")      // vidéo lancée : stoppe l'auto-clic du gate Fluxora
                 overlay.visibility = View.GONE
                 if (seekTo > 5 && !seekDone) {
-                    seekDone = true
+                    seekDone = true; jumps.reset()
                     ui.postDelayed({ js("seekTo", seekTo.toInt()) }, 1200)
                     ui.postDelayed({ if (lastPos < seekTo - 20) js("seekTo", seekTo.toInt()) }, 4000)
                     toast("Reprise à ${fmt(seekTo)}")
@@ -324,9 +337,10 @@ class PlayerActivity : Activity() {
             if (mode == MODE_PAGE) return
             if (pos != prevPos) { prevPos = pos; lastMoveAt = SystemClock.elapsedRealtime() }
             lastPos = pos; lastDur = dur
-            if (isEmbed && pos > 1) recordOutcome(true)
+            if (pos > 1) recordOutcome(true)      // réussite seulement quand la vidéo avance (une balise vidéo peut rester vide)
             ui.post {
                 maybeSave(false)
+                trackIntro(pos, dur)
                 // certains lecteurs ne signalent pas la fin : à 2 s de la fin d'un épisode, on lance le compte à rebours
                 if (dur > 300 && pos >= dur - 2.5) startNextCountdown()
             }
@@ -380,22 +394,48 @@ class PlayerActivity : Activity() {
         @JavascriptInterface
         fun onVideoHost(host: String, duration: Double) { if (mode != MODE_PAGE) android.util.Log.i("TVStream", "VIDEO_HOST $host dur=$duration") }
 
+        /** « Media could not be loaded » : balise vidéo présente mais aucune lecture possible. */
+        @JavascriptInterface
+        fun onMediaError() {
+            ui.post {
+                if (!playing || isEmbed || lastPos > 0 || deadLink || switching) return@post
+                android.util.Log.i("TVStream", "MEDIA_ERROR")
+                deadLink = true; videoDetected = false
+                recordOutcome(false)
+                switchPlayer { toast("Ce lecteur n'arrive pas à lire la vidéo : choisis un autre lecteur") }
+            }
+        }
+
         @JavascriptInterface
         fun onDead() {
             if (mode == MODE_PAGE) return
-            android.util.Log.i("TVStream", "PLAYER_DEAD mode=$mode")
-            if ((videoDetected && !isEmbed) || deadLink) return
+            playerDead()
+        }
+    }
+
+    /** Page du lecteur (iframe), et celles que le réseau a refusées : inutile d'attendre une vidéo. */
+    private var playerSrc = ""
+    private val failedFrames = HashSet<String>()
+
+    private fun frameFailed(url: String) = ui.post { failedFrames += url; if (url == playerSrc && playing) playerDead() }
+
+    private fun playerDead() {
+        android.util.Log.i("TVStream", "PLAYER_DEAD mode=$mode")
+        run {
+            if ((videoDetected && !isEmbed) || deadLink || switching) return
             deadLink = true
             // confirmation : toujours aucune vidéo 4 s plus tard → vraiment mort
             ui.postDelayed({
                 if (videoDetected && !(isEmbed && lastDur <= 0)) { deadLink = false; return@postDelayed }
                 recordOutcome(false)
-                toast(when {
-                    isFluxora -> "Fluxora n'a pas (encore) ce titre dans cette langue : choisis un autre lecteur"
-                    isVidora -> "Vidora n'a pas (encore) ce titre : choisis un autre lecteur"
-                    else -> "Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur"
-                })
-                ui.postDelayed({ if (!videoDetected || isEmbed) finish() }, 3500)
+                switchPlayer {
+                    toast(when {
+                        isFluxora -> "Fluxora n'a pas (encore) ce titre dans cette langue : choisis un autre lecteur"
+                        isVidora -> "Vidora n'a pas (encore) ce titre : choisis un autre lecteur"
+                        else -> "Lecteur indisponible (vidéo supprimée chez l'hébergeur) : choisis un autre lecteur"
+                    })
+                    ui.postDelayed({ if (!videoDetected || isEmbed) finish() }, 3500)
+                }
             }, 4000)
         }
     }
@@ -428,6 +468,14 @@ class PlayerActivity : Activity() {
             com.tvstream.app.data.Http.clockWarning()?.let { msg ->
                 if (!clockWarned) { clockWarned = true; ui.post { Toast.makeText(this@PlayerActivity, msg, Toast.LENGTH_LONG).show() } }
             }
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+            if (!request.isForMainFrame) frameFailed(request.url.toString())
+        }
+
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (!request.isForMainFrame && (response.statusCode in listOf(404, 410) || response.statusCode >= 500)) frameFailed(request.url.toString())
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
@@ -484,6 +532,9 @@ class PlayerActivity : Activity() {
 
     // ------------------------------------------------------------ WebChromeClient (popups, plein écran)
     private inner class Chrome : WebChromeClient() {
+        /** Sans image d'attente, Android affiche un gros rond gris pendant le chargement → fond noir. */
+        override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565)
+
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
             toast("Pop-up bloquée")
             return false
@@ -519,7 +570,9 @@ class PlayerActivity : Activity() {
           function find(c){
             if(!c) return null;
             // le sélecteur fait foi : le site renomme les boutons après chargement ("Lecteur HD" → "uqload")
-            var e=null; try{ if(c.sel) e=document.querySelector(c.sel); }catch(x){}
+            // classe commençant par un chiffre (« clearfix 1 ») : refusée par le navigateur ; classes de <body> : changées par le site
+            var sel=(c.sel||'').replace(/\.-?\d[^.#\s>:\[]*/g,'').replace(/\bbody(\.[\w-]+)+/,'body');
+            var e=null; try{ if(sel) e=document.querySelector(sel); }catch(x){}
             if(e && e.tagName.toLowerCase()!==String(c.tag).toLowerCase()) e=null;
             if(!e){ var all=[].filter.call(document.getElementsByTagName(c.tag), function(n){ return norm(n.textContent)===c.text; });
                     e=all[c.ord]||all[0]||null; }
@@ -640,14 +693,19 @@ class PlayerActivity : Activity() {
     private fun onPlayerResolved(url: String) {
         if (mode != MODE_PAGE) return
         if (url.isEmpty()) {
-            mode = MODE_WEB
-            overlay.visibility = View.GONE
-            cursor.shown = isTv
             recordOutcome(false)
-            toast(if (isTv) "Lecteur non trouvé automatiquement : utilise le curseur" else "Lecteur non trouvé automatiquement : touche-le sur la page")
+            switchPlayer {
+                mode = MODE_WEB
+                overlay.visibility = View.GONE
+                cursor.shown = isTv
+                toast(if (isTv) "Lecteur non trouvé automatiquement : utilise le curseur" else "Lecteur non trouvé automatiquement : touche-le sur la page")
+            }
             return
         }
+        if (switching) return
         android.util.Log.i("TVStream", "lecteur résolu : $url")
+        playerSrc = url
+        if (url in failedFrames) ui.post { playerDead() }
         // L'iframe reste dans la page du site (Referer, cookies, contexte iframe identiques au web)
         mode = MODE_THEATER
         cursor.shown = false
@@ -657,7 +715,7 @@ class PlayerActivity : Activity() {
             js("report"); js("theater", 1)
             ui.postDelayed({ if (!videoDetected) overlay.visibility = View.GONE }, 2500)
             // repli : toujours pas de vidéo au bout de 35 s (et lien pas mort) → page en mode web
-            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) fallbackToWeb() }, 35_000)
+            ui.postDelayed({ if (mode == MODE_THEATER && !videoDetected && !deadLink) stuck() }, 35_000)
         }
     }
 
@@ -673,6 +731,87 @@ class PlayerActivity : Activity() {
         else com.tvstream.app.data.PlayerStats.failure(key)
     }
     private var clockWarned = false
+
+    // ------------------------------------------------------------ lecteur suivant automatique
+    private var switching = false
+
+    /** Aucune vidéo après 35 s : lecteur suivant, et s'il n'y en a plus, la page du site. */
+    private fun stuck() { recordOutcome(false); switchPlayer { fallbackToWeb() } }
+
+    /** Ce lecteur ne marche pas : le suivant (même épisode, même langue, même minute), ou `otherwise` quand il n'en reste aucun. */
+    private fun switchPlayer(otherwise: () -> Unit) {
+        val m = meta
+        if (switching || isFinishing) return
+        if (m == null || !Prefs.autoPlayer) return otherwise()
+        switching = true
+        overlay.text = "Ce lecteur ne marche pas.\nRecherche d'un autre…"
+        overlay.visibility = View.VISIBLE
+        val tried = intent.getStringArrayListExtra(EXTRA_TRIED).orEmpty().toSet() + com.tvstream.app.ui.playerKey(m)
+        scope.launch {
+            val next = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { kotlinx.coroutines.withTimeoutOrNull(20_000) { com.tvstream.app.ui.nextPlayerMeta(m, tried) } }.getOrNull()
+            }
+            if (isFinishing) return@launch
+            // la vidéo a fini par démarrer pendant la recherche
+            if (videoDetected && !isEmbed) { switching = false; deadLink = false; overlay.visibility = View.GONE; return@launch }
+            if (next == null) { switching = false; overlay.visibility = View.GONE; otherwise(); return@launch }
+            android.util.Log.i("TVStream", "LECTEUR_SUIVANT ${m.playerName} -> ${next.playerName}")
+            startWatch(this@PlayerActivity, next, maxOf(lastPos, seekTo), tried, "${m.playerName ?: "Ce lecteur"} ne marche pas.\nEssai avec ${next.playerName ?: "un autre lecteur"}…")
+            finish()
+        }
+    }
+
+    // ------------------------------------------------------------ passer l'intro
+    private var intro: com.tvstream.app.data.Intro.Range? = null
+    private var introAsked = false
+    private var introShown = false
+    private var introOffer: com.tvstream.app.data.Intro.Range? = null      // passage sauté à la main, à retenir ?
+    private val jumps = JumpWatch()
+    private val hideIntro = Runnable { closeIntro() }
+
+    private fun trackIntro(pos: Double, dur: Double) {
+        val m = meta ?: return
+        if (!Prefs.skipIntro || !m.series || dur < 300 || !playing) return
+        if (!introAsked) {
+            introAsked = true
+            scope.launch {
+                intro = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.tvstream.app.data.Intro.find(m, dur) }.getOrNull() }
+                intro?.let { android.util.Log.i("TVStream", "INTRO ${it.start} -> ${it.end}") }
+            }
+        }
+        val range = intro
+        val skipped = jumps.at(pos, SystemClock.elapsedRealtime() / 1000.0, dur)
+        if (range != null && !introShown && pos >= range.start - 1 && pos < range.end - 6) {
+            introShown = true; introOffer = null
+            openIntro(if (isTv) "Passer l'intro  ·  OK" else "Passer l'intro", 15_000)
+        } else if (introBox.visibility == View.VISIBLE && introOffer == null && range != null && pos >= range.end - 2) closeIntro()
+        else if (skipped != null && (range == null || kotlin.math.abs(range.end - skipped.end) > 15)) {
+            introOffer = skipped
+            openIntro(if (isTv) "Retenir ce passage comme intro ?  ·  OK" else "Retenir ce passage comme intro ?", 10_000)
+        }
+    }
+
+    private fun openIntro(text: String, ms: Long) {
+        if (nextBox.visibility == View.VISIBLE) return
+        introBox.text = text
+        introBox.visibility = View.VISIBLE
+        introBox.alpha = 0f; introBox.translationX = 60f
+        introBox.animate().alpha(1f).translationX(0f).setDuration(260).start()
+        ui.removeCallbacks(hideIntro); ui.postDelayed(hideIntro, ms)
+    }
+
+    private fun closeIntro() {
+        ui.removeCallbacks(hideIntro); introBox.visibility = View.GONE; introOffer = null
+    }
+
+    private fun introOk() {
+        val offer = introOffer; val m = meta ?: return
+        if (offer != null) {
+            com.tvstream.app.data.Intro.mark(m, offer); intro = offer; introShown = true
+            toast("Retenu : le bouton « Passer l'intro » s'affichera sur les autres épisodes")
+        } else intro?.let { jumps.reset(); js("seekTo", it.end.toInt()) }
+        closeIntro()
+    }
 
     /** Le plein écran n'a pas pris : on rend la page du site telle quelle, avec le curseur. */
     private fun fallbackToWeb() {
@@ -763,6 +902,10 @@ class PlayerActivity : Activity() {
         if (nextBox.visibility == View.VISIBLE) when (code) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (event.repeatCount == 0) launchNext(); return true }
             KeyEvent.KEYCODE_BACK -> { if (event.repeatCount == 0) cancelNext(); return true }
+        }
+        else if (introBox.visibility == View.VISIBLE && !navOn && !cursor.shown) when (code) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (event.repeatCount == 0) introOk(); return true }
+            KeyEvent.KEYCODE_BACK -> { if (event.repeatCount == 0) closeIntro(); return true }
         }
 
         if (navOn) {
@@ -932,6 +1075,9 @@ class PlayerActivity : Activity() {
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
         if (isTv || !playing || !videoDetected || nextBox.visibility == View.VISIBLE) return super.dispatchTouchEvent(e)
+        // bouton « Passer l'intro » : appui direct, sans attendre un éventuel double appui
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && heldDown == null && introBox.visibility == View.VISIBLE &&
+            e.x >= introBox.left && e.x <= introBox.right && e.y >= introBox.top && e.y <= introBox.bottom) return super.dispatchTouchEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val side = sideOf(e)
@@ -1025,6 +1171,7 @@ class PlayerActivity : Activity() {
         val m = meta ?: return
         if (nextState != 0 || !Prefs.autoNext || !m.series || m.episodeIndex < 0 || !playing) return
         nextState = 1; countdown = 10
+        closeIntro()
         nextBox.visibility = View.VISIBLE
         ui.post(tickNext)
         scope.launch {

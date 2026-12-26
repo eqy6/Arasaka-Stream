@@ -10,6 +10,10 @@
     <!-- mise à jour depuis GitHub : ouvrir l'installeur Android sur l'APK téléchargé -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- nouveaux épisodes : notification, et vérification régulière gardée après un redémarrage -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- SDK Discord : on n'utilise que la présence, pas le vocal → micro, Bluetooth et service vocal retirés -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
@@ -52,6 +56,18 @@
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.TVStream.Fullscreen" />
+
+        <activity
+            android:name=".player.TrailerActivity"
+            android:exported="false"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.TVStream.Fullscreen" />
+
+        <service
+            android:name=".AlertJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- SDK Discord : liaison du compte par code (discord.com/activate), pas par cet écran ni par le vocal -->
         <activity android:name="com.discord.socialsdk.AuthenticationActivity" tools:node="remove" />

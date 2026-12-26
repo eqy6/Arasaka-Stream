@@ -178,10 +178,9 @@ private fun HomeContent(entry: Entry, home: HomeData) {
                     if (focused && listState.canScrollBackward) scope.launch { listState.animateScrollToItem(0) }
                 }
             }
+            item(key = "news") { NewsRow(entry) }
             item(key = "resume") { ResumeRow(entry) }
-            itemsIndexed(home.sections, key = { i, s -> "sec$i|${s.title}" }) { si, section ->
-                SectionRow(entry, si, section, mosaic = si % 2 == 0)
-            }
+            homeSections(entry, home)
             // raccourcis qui étaient dans l'ancien menu latéral
             item(key = "more") {
                 Column(Modifier.padding(top = 18.dp)) {
@@ -336,8 +335,19 @@ internal fun WatchListRow(entry: Entry) {
     }
 }
 
+/** Rubriques du site, avec « Parce que tu as regardé » après la première et « Prochainement » après la deuxième. */
+internal fun androidx.compose.foundation.lazy.LazyListScope.homeSections(entry: Entry, home: HomeData) {
+    // « Prochainement » a sa propre rangée : pas deux fois
+    val sections = home.sections.filterNot { s -> s.items.all { com.tvstream.app.data.Follow.isSoon(it.url) } }
+    sections.forEachIndexed { si, section ->
+        item(key = "sec$si|${section.title}") { SectionRow(entry, si, section, mosaic = si % 2 == 0) }
+        if (si == 0) item(key = "because") { BecauseRows(entry) }
+        if (si == minOf(1, sections.lastIndex)) item(key = "soon") { SoonRow(entry) }
+    }
+}
+
 @Composable
-internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: String = "s", mosaic: Boolean = false) {
+internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: String = "s", mosaic: Boolean = false, open: ((MediaItem) -> Unit)? = null) {
     val nav = LocalNav.current
     val tv = com.tvstream.app.ui.LocalIsTv.current
     // mosaïque : seulement s'il y a assez d'affiches (les listes texte restent en rangée)
@@ -370,7 +380,7 @@ internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: Stri
                 val key = "$keyPrefix$si|${item.url}"
                 PosterCard(
                     item,
-                    onClick = { nav.push(Screen.Detail(item.url, item.title, item.poster)) },
+                    onClick = { if (open != null) open(item) else nav.push(Screen.Detail(item.url, item.title, item.poster)) },
                     focusRequester = row.at(key, i), requestInitialFocus = entry.focusKey == key,
                     onFocused = { entry.focusKey = key; row.focused(key) },
                 )

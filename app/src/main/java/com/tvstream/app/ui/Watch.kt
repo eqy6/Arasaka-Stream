@@ -74,6 +74,48 @@ suspend fun nextEpisodeMeta(m: WatchMeta): WatchMeta? {
     return buildMeta(d, g, idx, ep, plIdx, pl, episodePageFor(ep, pl))
 }
 
+/** Un lecteur essayé, pour ne pas y revenir (numéro sur la page, ou nom pour Vidora / Fluxora). */
+fun playerKey(m: WatchMeta): String = m.playerName?.takeIf { isEmbedName(it) } ?: "n${m.playerIndex}"
+
+private fun isEmbedName(name: String) = name == com.tvstream.app.data.Tmdb.VIDORA_NAME || com.tvstream.app.data.Tmdb.isFluxoraName(name)
+
+private fun isVo(text: String?) = text != null && Regex("(?i)vost|\\bvo\\b").containsMatchIn(text)
+
+/** Ordre d'essai des lecteurs restants : le plus fiable sur cet appareil d'abord, puis l'ordre du site. */
+internal fun nextPlayers(count: Int, tried: Set<String>, score: (Int) -> Double?): List<Int> =
+    (0 until count).filter { "n$it" !in tried }.sortedByDescending { score(it) ?: 0.5 }
+
+/**
+ * Lecteur suivant pour le même film ou épisode, dans la même langue ; null quand tous ont été essayés.
+ * Vidora est en VO et Fluxora en VF : on ne passe jamais de l'une à l'autre sans que l'utilisateur le demande.
+ */
+suspend fun nextPlayerMeta(m: WatchMeta, tried: Set<String>): WatchMeta? {
+    val tmdb = com.tvstream.app.data.Tmdb
+    val d = Repository.detail(m.pageUrl)
+    val vo = when {
+        m.playerName == tmdb.VIDORA_NAME || m.playerName == tmdb.FLUXORA_VO_NAME -> true
+        m.playerName == tmdb.FLUXORA_VF_NAME -> false
+        m.series -> isVo(m.lang)
+        else -> isVo(d.version)
+    }
+    var group: LangGroup? = null; var ep: Episode? = null
+    if (m.series) {
+        val same = d.langs.firstOrNull { it.lang == m.lang }
+        group = same?.takeIf { isVo(it.lang) == vo } ?: d.langs.firstOrNull { isVo(it.lang) == vo && m.episodeIndex in it.episodes.indices } ?: same ?: return null
+        ep = group.episodes.getOrNull(m.episodeIndex) ?: return null
+    }
+    val siteVo = if (m.series) isVo(group?.lang) else isVo(d.version)
+    val site = if (ep == null) d.players else ep.players.ifEmpty { ep.pageUrl?.let { runCatching { Repository.detail(it).players }.getOrNull() } ?: emptyList() }
+    if (siteVo == vo) nextPlayers(site.size, tried) { com.tvstream.app.data.PlayerStats.get(com.tvstream.app.data.PlayerStats.keyOf(site[it].name, site[it].url))?.score }
+        .firstOrNull()?.let { return buildMeta(d, group, m.episodeIndex, ep, it, site[it], episodePageFor(ep, site[it])) }
+    if (com.tvstream.app.data.AnimeSama.isSpecial(d)) return null
+    val name = if (vo) tmdb.VIDORA_NAME else tmdb.FLUXORA_VF_NAME
+    if (name in tried) return null
+    val info = tmdb.forDetail(d)
+    val embed = (if (vo) tmdb.vidoraPlayer(info, d, ep) else tmdb.fluxoraPlayer(info, d, ep, "vf")) ?: return null
+    return buildMeta(d, group, m.episodeIndex, ep, site.size + if (vo) 0 else 1, embed, null)
+}
+
 fun fmtTime(sec: Double): String {
     val s = sec.toInt(); val h = s / 3600; val m = (s % 3600) / 60; val r = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, r) else "%d:%02d".format(m, r)

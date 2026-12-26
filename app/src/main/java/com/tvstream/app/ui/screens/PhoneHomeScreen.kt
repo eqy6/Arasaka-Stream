@@ -97,10 +97,9 @@ internal fun PhoneHomeContent(entry: Entry, home: HomeData) {
                 }
             }
         }
+        item(key = "news") { NewsRow(entry) }
         item(key = "resume") { ResumeRow(entry) }
-        itemsIndexed(home.sections, key = { i, s -> "psec$i|${s.title}" }) { si, section ->
-            SectionRow(entry, si, section, mosaic = si % 2 == 0)
-        }
+        homeSections(entry, home)
     }
 }
 

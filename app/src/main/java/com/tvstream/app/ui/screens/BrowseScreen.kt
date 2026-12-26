@@ -123,8 +123,8 @@ fun MediaGrid(
     Box(Modifier.fillMaxSize()) {
     com.tvstream.app.ui.components.TopGlow()
     LazyVerticalGrid(
-        // TV : 6 affiches par ligne, comme la grille de la PS4 ; téléphone : selon la largeur
-        columns = if (tv) GridCells.Fixed(6) else GridCells.Adaptive(com.tvstream.app.ui.LocalDims.current.cardW + 10.dp),
+        // TV : 6 affiches par ligne, comme la grille de la PS4 ; téléphone : 3, comme la recherche ; tablette : selon la largeur
+        columns = if (tv) GridCells.Fixed(6) else if (com.tvstream.app.ui.LocalWide.current) GridCells.Adaptive(150.dp) else GridCells.Fixed(3),
         state = gridState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = com.tvstream.app.ui.LocalDims.current.let { d ->
@@ -141,14 +141,16 @@ fun MediaGrid(
                 }
             }
         }
-        itemsIndexed(items, key = { _, it -> it.url }) { i, item ->
+        // listes texte (derniers épisodes) : tuile large, donc plusieurs colonnes
+        itemsIndexed(items, key = { _, it -> it.url }, span = { _, it -> GridItemSpan(if (!it.isTextOnly) 1 else if (maxLineSpan >= 6) 3 else maxLineSpan) }) { i, item ->
             val key = "g|${item.url}"
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 PosterCard(
                     item,
                     onClick = { nav.push(Screen.Detail(item.url, item.title, item.poster)) },
-                    width = if (tv) 126.dp else com.tvstream.app.ui.LocalDims.current.cardW,
+                    width = if (tv) 126.dp else maxWidth,
                     requestInitialFocus = entry.focusKey == key || (focusFirst && entry.focusKey == null && i == 0),
+                    titleLines = if (tv) 2 else 3,
                     onFocused = { entry.focusKey = key; onItemFocused(i) },
                 )
             }

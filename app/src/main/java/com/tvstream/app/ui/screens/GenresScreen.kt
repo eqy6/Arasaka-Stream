@@ -68,8 +68,8 @@ fun WatchListScreen(entry: Entry) {
     val seen = seenTab.value
     val films = profiles.seenFilms()
     val items = (if (seen) films else profiles.watchList()).map { f ->
-        val m = com.tvstream.app.data.MediaItem(f.url, f.title, f.poster)
-        if (m.poster == null) m.copy(poster = com.tvstream.app.data.Tmdb.cachedPoster(m)) else m
+        // affiche inconnue (films vus avant la 2.2.0) : « » et non null, sinon une tuile large de liste texte débordait dans la grille
+        com.tvstream.app.data.MediaItem(f.url, f.title, f.poster.orEmpty())
     }
     val tv = com.tvstream.app.ui.LocalIsTv.current
     // une position de défilement par onglet

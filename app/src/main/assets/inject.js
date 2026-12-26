@@ -202,6 +202,7 @@
     else if (name === 'onVideoHost') window.TvBridge.onVideoHost(String(a), Number(b) || 0);
     else if (name === 'onFullscreenExit') window.TvBridge.onFullscreenExit();
     else if (name === 'onEnded') window.TvBridge.onEnded();
+    else if (name === 'onMediaError') window.TvBridge.onMediaError();
     else if (name === 'onAdOpen') window.TvBridge.onAdOpen(String(a));
   }
   function bridge(name, a, b) {
@@ -218,8 +219,13 @@
       }
     }, false);
   }
+  var mediaErrors = 0, emptyLoads = 0;
   setInterval(function () {
     var v = mainVideo();
+    // vidéo refusée par le navigateur et jamais démarrée : le lecteur a 9 s pour essayer une autre source
+    if (v && v.error && !(v.currentTime > 0)) { if (++mediaErrors === 3) bridge('onMediaError'); } else mediaErrors = 0;
+    // vidéo lancée mais toujours vide après 27 s : la source ne répond pas
+    if (v && !v.error && !v.paused && v.readyState === 0 && !(v.currentTime > 0)) { if (++emptyLoads === 9) bridge('onMediaError'); } else emptyLoads = 0;
     if (v && v.duration > 0 && isFinite(v.duration) && v.currentTime > 0) bridge('onProgress', v.currentTime, v.duration);
   }, 3000);
   document.addEventListener('pause', function (e) {

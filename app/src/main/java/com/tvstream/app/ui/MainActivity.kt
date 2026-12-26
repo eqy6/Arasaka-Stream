@@ -48,7 +48,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(0xFF0E1014.toInt()),
         )
         com.tvstream.app.discord.DiscordPresence.attach(this)
+        if (savedInstanceState == null) com.tvstream.app.Alerts.handle(intent)
         setContent { TvTheme { AppRoot() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        com.tvstream.app.Alerts.handle(intent)
     }
 }
 
@@ -69,6 +75,39 @@ private fun AppRoot() {
                 android.util.Log.w("TVStream", "détection d'adresse impossible : ${r.message}")
             else -> {}
         }
+    }
+    // Notification touchée : le bon profil, puis la fiche
+    val target = com.tvstream.app.Alerts.target
+    androidx.compose.runtime.LaunchedEffect(target) {
+        val t = target ?: return@LaunchedEffect
+        com.tvstream.app.Alerts.target = null
+        val profiles = com.tvstream.app.data.Profiles
+        (profiles.list().firstOrNull { it.id == t.profile } ?: profiles.current)?.let { p ->
+            profiles.select(p)
+            nav.resetTo(Screen.Home)
+            nav.push(Screen.Detail(t.url, t.title, t.poster))
+        }
+    }
+    // Nouveaux épisodes et films attendus : à l'ouverture (au plus une fois par heure), puis régulièrement sur téléphone
+    val profileId = com.tvstream.app.data.Profiles.current?.id
+    androidx.compose.runtime.LaunchedEffect(profileId) {
+        if (profileId == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(8_000)
+        com.tvstream.app.Alerts.schedule(ctx)
+        // une seule demande d'office, quand il y a déjà des séries à suivre
+        if (!Prefs.alertsAsked && com.tvstream.app.data.Profiles.let { p -> p.watchList().isNotEmpty() || p.progressList().any { it.meta.series } }) {
+            Prefs.alertsAsked = true
+            com.tvstream.app.Alerts.ask(ctx)
+        }
+        while (com.tvstream.app.player.PlayerActivity.current?.get() != null) kotlinx.coroutines.delay(20_000)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.tvstream.app.Alerts.check(ctx.applicationContext, 3600_000) } }
+    }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    val ask = com.tvstream.app.Alerts.askPermission
+    androidx.compose.runtime.LaunchedEffect(ask) {
+        if (!ask) return@LaunchedEffect
+        com.tvstream.app.Alerts.askPermission = false
+        if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
     }
     // Heure de l'appareil fausse (TV souvent en retard) → certains lecteurs refusés : prévenir une fois
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -121,6 +160,7 @@ private fun AppRoot() {
                         is Screen.Genres -> GenresScreen(entry, s)
                         Screen.Search -> SearchScreen(entry)
                         is Screen.Detail -> DetailScreen(entry, s)
+                        is Screen.Find -> com.tvstream.app.ui.screens.FindScreen(s)
                         Screen.Settings -> SettingsScreen()
                         Screen.Profiles -> ProfilesScreen(entry)
                         Screen.Animes -> com.tvstream.app.ui.screens.AnimeScreen(entry)
@@ -160,6 +200,14 @@ private fun AppRoot() {
                             .then(if (wide) Modifier.widthIn(max = 560.dp) else Modifier)
                     )
                 }
+            }
+            // TV : un téléphone veut copier les profils
+            com.tvstream.app.data.Cast.profileAsk?.let { a ->
+                com.tvstream.app.ui.components.ConfirmDialog(
+                    if (a.give) "Copier les profils vers le téléphone ?" else "Recevoir les profils du téléphone ?",
+                    if (a.give) "Le téléphone recevra les profils, les listes et les reprises de cette TV."
+                    else "Ils s'ajoutent à ceux de cette TV. Rien n'est effacé.",
+                    "Accepter", onConfirm = { a.answer(true) }, onDismiss = { a.answer(false) })
             }
             // mise à jour disponible (GitHub) : fenêtre par-dessus tout
             com.tvstream.app.ui.components.UpdateDialog()

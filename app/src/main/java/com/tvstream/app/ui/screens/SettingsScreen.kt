@@ -63,6 +63,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen() {
     val pages = buildList<Pair<String, @Composable () -> Unit>> {
         add("Lecture" to { PlaybackSettings() })
+        add("Alertes" to { AlertSettings() })
         add("Profil" to { ProfileSettings() })
         add("Sites" to { SiteSettings() })
         add("Application" to { AppSettings() })
@@ -122,12 +123,16 @@ private fun Note(t: String) = Text(t, style = MaterialTheme.typography.bodyMediu
 @Composable
 private fun PlaybackSettings() {
     var autoNext by remember { mutableStateOf(Prefs.autoNext) }
+    var autoPlayer by remember { mutableStateOf(Prefs.autoPlayer) }
+    var skipIntro by remember { mutableStateOf(Prefs.skipIntro) }
     var sharpen by remember { mutableStateOf(Prefs.sharpen) }
     var tmdb by remember { mutableStateOf(Prefs.tmdb) }
     var adblock by remember { mutableStateOf(Prefs.adblock) }
     var strict by remember { mutableStateOf(Prefs.strictPlayers) }
     var desktop by remember { mutableStateOf(Prefs.desktopUa) }
     SettingRow("Épisode suivant automatique", "Compte à rebours à la fin de chaque épisode.", on = autoNext) { autoNext = !autoNext; Prefs.autoNext = autoNext }
+    SettingRow("Lecteur suivant automatique", "Si un lecteur ne marche pas, l'app essaie le suivant toute seule.", on = autoPlayer) { autoPlayer = !autoPlayer; Prefs.autoPlayer = autoPlayer }
+    SettingRow("Bouton « Passer l'intro »", "Animés : souvent trouvé tout seul. Séries : passe l'intro une fois à la main, l'app propose de la retenir.", on = skipIntro) { skipIntro = !skipIntro; Prefs.skipIntro = skipIntro }
     SettingRow("Image plus nette", "Meilleure qualité forcée, contraste un peu renforcé.", on = sharpen) { sharpen = !sharpen; Prefs.sharpen = sharpen }
     SettingRow("Images et infos TMDB", "Affiches, notes, distribution, vignettes d'épisodes et lecteur 4K.", on = tmdb) { tmdb = !tmdb; Prefs.tmdb = tmdb }
     SettingRow("Bloqueur de pubs", on = adblock) { adblock = !adblock; Prefs.adblock = adblock }
@@ -146,6 +151,53 @@ private fun ProfileSettings() {
         SettingRow("Nom et avatar", value = prof.name) { nav.push(Screen.EditProfile(prof.id)) }
     }
     SettingRow("Changer de profil") { nav.resetTo(Screen.Profiles) }
+    ProfileCopy()
+}
+
+/** Copie des profils entre le téléphone et la TV (même Wi-Fi). Se lance depuis le téléphone. */
+@Composable
+private fun ProfileCopy() {
+    if (BuildConfig.IS_TV) {
+        Note("Copier les profils avec un téléphone : sur le téléphone, ouvre Réglages puis Profil. La TV te demandera d'accepter.")
+        return
+    }
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var pick by remember { mutableStateOf<Boolean?>(null) }       // sens voulu, le temps de choisir la TV
+    fun copy(toTv: Boolean) {
+        if (busy) return
+        if (Cast.target == null) { pick = toTv; return }
+        busy = true
+        status = "Accepte la demande sur la TV…"
+        scope.launch { status = Cast.copyProfiles(toTv); busy = false }
+    }
+    SettingRow("Copier mes profils sur la TV", "Profils, listes et reprises, par le Wi-Fi. Ouvre Arasaka sur la TV.") { copy(true) }
+    SettingRow("Copier les profils de la TV ici", "Ils s'ajoutent aux tiens, rien n'est effacé.") { copy(false) }
+    status?.let { Note(it) }
+    pick?.let { toTv ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { pick = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            CastPicker { pick = null; if (Cast.target != null) copy(toTv) }
+        }
+    }
+}
+
+@Composable
+private fun AlertSettings() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(Prefs.alerts) }
+    var all by remember { mutableStateOf(Prefs.alertAllSoon) }
+    SettingRow("Nouveaux épisodes et sorties", if (BuildConfig.IS_TV) "Affichés sur l'accueil : séries commencées ou dans ta liste, et films que tu attends."
+        else "Une notification pour les séries commencées ou dans ta liste, et pour les films que tu attends.", on = on) {
+        on = !on; Prefs.alerts = on
+        com.tvstream.app.Alerts.schedule(ctx)
+        com.tvstream.app.Alerts.ask(ctx)
+    }
+    if (on) SettingRow("Tous les films « Prochainement »", "Prévenir pour chaque film annoncé qui sort, pas seulement ceux que tu as choisis.", on = all) { all = !all; Prefs.alertAllSoon = all }
+    // relu à chaque affichage : l'autorisation se change dans les réglages d'Android
+    if (on && !BuildConfig.IS_TV && !com.tvstream.app.Alerts.allowed(ctx)) SettingRow("Autoriser les notifications", "Android les bloque pour l'instant. Touche ici pour les autoriser.") {
+        runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)) }
+    }
 }
 
 @Composable

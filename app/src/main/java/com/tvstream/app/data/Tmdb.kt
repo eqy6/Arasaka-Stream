@@ -27,6 +27,8 @@ object Tmdb {
         val poster: String?, val backdrop: String?, val logo: String?,
         val rating: Double, val year: String?, val genres: List<String>, val cast: List<Person>,
         val seasonPosters: Map<Int, String> = emptyMap(),
+        val release: String? = null,        // sortie au cinéma en France, sinon première sortie (« 2026-12-25 »)
+        val trailers: List<String> = emptyList(),      // bandes-annonces YouTube, la meilleure d'abord
     )
 
     /** Stockage clé → valeur de l'appareil (SharedPreferences sur Android, fichier sur PC). */
@@ -180,7 +182,51 @@ object Tmdb {
                     se.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }?.let { se.optInt("season_number") to IMG + "w500" + it }
                 }.toMap()
             } ?: emptyMap(),
+            frenchRelease(o) ?: str("release_date"),
+            trailers(o.optJSONObject("videos")?.optJSONArray("results") ?: JSONArray(), str("original_language")),
         )
+    }
+
+    /** Numéros YouTube : VF, puis VOSTFR, puis langue d'origine, puis anglais ; bande-annonce avant teaser, officielle d'abord. */
+    internal fun trailers(arr: JSONArray, original: String?): List<String> = (0 until arr.length()).map { arr.getJSONObject(it) }
+        .filter { it.optString("site") == "YouTube" && it.optString("type") in listOf("Trailer", "Teaser") && Regex("[\\w-]{6,20}").matches(it.optString("key")) }
+        .sortedBy { v ->
+            val lang = v.optString("iso_639_1")
+            val subbed = Regex("(?i)\\b(vost(fr)?|vo)\\b").containsMatchIn(v.optString("name"))
+            (when { lang == "fr" && !subbed -> 0; lang == "fr" -> 10; lang == original -> 20; lang == "en" -> 30; else -> 40 }) +
+                (if (v.optString("type") == "Trailer") 0 else 4) + (if (v.optBoolean("official")) 0 else 1)
+        }.map { it.optString("key") }.distinct().take(5)
+
+    private fun frenchRelease(o: JSONObject): String? {
+        val all = o.optJSONObject("release_dates")?.optJSONArray("results") ?: return null
+        val fr = (0 until all.length()).map { all.getJSONObject(it) }.firstOrNull { it.optString("iso_3166_1") == "FR" }?.optJSONArray("release_dates") ?: return null
+        // 3 = sortie en salles
+        return (0 until fr.length()).map { fr.getJSONObject(it) }.filter { it.optInt("type") == 3 }.map { it.optString("release_date").take(10) }.filter { it.length == 10 }.minOrNull()
+    }
+
+    /** Titre conseillé par TMDB : l'adresse n'existe pas sur le site, le titre y est cherché quand on l'ouvre. */
+    data class Advice(val item: MediaItem, val tv: Boolean)
+
+    private const val ADVICE = "conseil://"
+
+    /** « Parce que tu as regardé… » : titres proches, déjà sortis, avec une affiche. */
+    suspend fun advice(info: Info): List<Advice> {
+        if (!enabled) return emptyList()
+        val kind = if (info.tv) "tv" else "movie"
+        val arr = gate.withPermit {
+            withContext(Dispatchers.IO) { runCatching { get("/$kind/${info.id}/recommendations?language=fr-FR").optJSONArray("results") }.getOrNull() }
+        } ?: return emptyList()
+        val today = java.time.LocalDate.now().toString()
+        return (0 until arr.length()).map { arr.getJSONObject(it) }.mapNotNull { o ->
+            val tv = o.optString("media_type", kind) == "tv"
+            val title = o.optString(if (tv) "name" else "title").takeIf { it.isNotBlank() && it != "null" } ?: return@mapNotNull null
+            val date = o.optString(if (tv) "first_air_date" else "release_date")
+            val poster = img(o.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }, "w342") ?: return@mapNotNull null
+            if (date.length < 10 || date > today) return@mapNotNull null
+            val url = "$ADVICE${if (tv) "tv" else "movie"}/${o.optInt("id")}"
+            sp.put("p|$url", poster)
+            Advice(MediaItem(url, title, poster, subtitle = date.take(4)), tv)
+        }
     }
 
     suspend fun info(id: Int, tv: Boolean): Info? {
@@ -189,8 +235,8 @@ object Tmdb {
         return gate.withPermit {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val credits = if (tv) "aggregate_credits" else "credits"
-                    parseInfo(id, tv, get("/$key?language=fr-FR&append_to_response=$credits,images&include_image_language=fr,en,null"))
+                    val credits = if (tv) "aggregate_credits" else "credits,release_dates"
+                    parseInfo(id, tv, get("/$key?language=fr-FR&append_to_response=$credits,images,videos&include_image_language=fr,en,null&include_video_language=fr,en,ja,ko,es,null"))
                 }.getOrNull()
             }
         }?.also { infos[key] = it }

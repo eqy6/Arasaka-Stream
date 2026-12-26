@@ -51,6 +51,15 @@ object Profiles {
 
     private lateinit var sp: Store
 
+    /** Listes de titres gardées par profil (clé « nom_<profil> ») : ma liste, films vus, films attendus, nouveautés, épisodes connus. */
+    private val LISTS = listOf("list", "films", "soon", "soonall", "news", "eps")
+
+    // accès direct, pour la sauvegarde des profils
+    internal fun raw(key: String) = sp.get(key)
+    internal fun rawSet(key: String) = sp.getSet(key)
+    internal fun putRaw(key: String, value: String) { sp.put(key, value); bump() }
+    internal fun putRawSet(key: String, value: Set<String>) { sp.putSet(key, value); bump() }
+
     /** Incrémenté à chaque changement → recomposition de l'UI. */
     var version by mutableIntStateOf(0)
         private set
@@ -84,7 +93,7 @@ object Profiles {
                 }
                 if (diff) sp.put("prog_$id", out.toString())
             }
-            for (key in listOf("list_$id", "films_$id")) sp.get(key)?.let { raw ->
+            for (key in LISTS.map { "${it}_$id" }) sp.get(key)?.let { raw ->
                 val fixed = fix(raw); if (fixed == raw) return@let
                 val arr = runCatching { JSONArray(fixed) }.getOrNull() ?: return@let
                 val seen = HashSet<String>(); val out = JSONArray()
@@ -135,7 +144,7 @@ object Profiles {
 
     fun delete(id: String) {
         writeList(list().filterNot { it.id == id })
-        sp.put("prog_$id", null); sp.put("seen_$id", null); sp.put("list_$id", null); sp.put("films_$id", null)
+        sp.put("prog_$id", null); sp.put("seen_$id", null); LISTS.forEach { sp.put("${it}_$id", null) }
         if (current?.id == id) select(null)
     }
 
@@ -170,10 +179,10 @@ object Profiles {
         playerName = o.str("playerName"), playerClick = o.click("playerClick"), playerUrl = o.str("playerUrl"),
     )
 
-    private fun readProgress(): JSONObject = runCatching { JSONObject((sp.get(progKey()) ?: "{}")) }.getOrDefault(JSONObject())
+    private fun readProgress(key: String = progKey()): JSONObject = runCatching { JSONObject((sp.get(key) ?: "{}")) }.getOrDefault(JSONObject())
 
-    fun progressList(): List<Progress> {
-        val o = readProgress()
+    fun progressList(id: String? = current?.id): List<Progress> {
+        val o = readProgress("prog_${id ?: "none"}")
         return o.keys().asSequence().mapNotNull { k ->
             runCatching {
                 val e = o.getJSONObject(k)
@@ -217,19 +226,33 @@ object Profiles {
     }
 
     // ------------------------------------------------------------ liste perso (« La liste de <nom> »)
-    data class ListItem(val url: String, val title: String, val poster: String?, val addedAt: Long)
+    data class ListItem(val url: String, val title: String, val poster: String?, val addedAt: Long, val note: String? = null)
 
     private fun listKey() = "list_${current?.id ?: "none"}"
 
     fun listName(): String = current?.name?.let { "La liste de $it" } ?: "Ma liste"
 
-    fun watchList(): List<ListItem> = readItems(listKey())
+    fun watchList(id: String? = current?.id): List<ListItem> = readItems("list_${id ?: "none"}")
+
+    /** Une des listes de [LISTS]. */
+    internal fun items(kind: String, id: String? = current?.id): List<ListItem> = readItems("${kind}_${id ?: "none"}")
+    internal fun setItems(kind: String, items: List<ListItem>, id: String? = current?.id) {
+        val key = "${kind}_${id ?: "none"}"
+        if (items.isEmpty() && sp.get(key) == null) return
+        writeItems(key, items); bump()
+    }
+
+    /** Film attendu enfin sorti : la liste garde sa nouvelle adresse. */
+    internal fun replaceInList(old: String, new: String, id: String) {
+        val l = watchList(id)
+        if (l.any { it.url == old }) setItems("list", l.map { if (it.url == old) it.copy(url = new) else it }.distinctBy { it.url }, id)
+    }
 
     private fun readItems(key: String): List<ListItem> {
         val arr = runCatching { JSONArray((sp.get(key) ?: "[]")) }.getOrDefault(JSONArray())
         return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            ListItem(o.getString("url"), o.optString("title"), o.str("poster"), o.optLong("at"))
+            ListItem(o.getString("url"), o.optString("title"), o.str("poster"), o.optLong("at"), o.str("note"))
         }.sortedByDescending { it.addedAt }
     }
 
@@ -245,7 +268,7 @@ object Profiles {
 
     private fun writeItems(key: String, items: List<ListItem>) {
         val arr = JSONArray()
-        items.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title).put("poster", it.poster).put("at", it.addedAt)) }
+        items.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title).put("poster", it.poster).put("at", it.addedAt).put("note", it.note)) }
         sp.put(key, arr.toString())
     }
 
@@ -280,8 +303,8 @@ object Profiles {
         bump()
     }
 
-    fun isSeen(pageUrl: String, lang: String?, episode: String?): Boolean {
-        val set = sp.getSet(seenKey())
+    fun isSeen(pageUrl: String, lang: String?, episode: String?, id: String? = current?.id): Boolean {
+        val set = sp.getSet("seen_${id ?: "none"}")
         return seenId(pageUrl, lang, episode) in set ||
             (episode != null && set.any { it.startsWith("$pageUrl|") && it.endsWith("|$episode") })   // vu dans l'autre langue
     }

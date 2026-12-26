@@ -104,6 +104,19 @@ object Repository {
         p
     }
 
+    /** Films annoncés sur le site (« Prochainement »), vide si le site n'a pas cette page. */
+    suspend fun soon(fresh: Boolean = false): List<MediaItem> {
+        val url = Follow.soonPage(Prefs.baseUrl.ifEmpty { return emptyList() })
+        if (fresh) cache.remove("page|$url")
+        return page(url).items.filter { Follow.isSoon(it.url) }
+    }
+
+    /** Fiche relue sur le site, sans le cache (recherche de nouveaux épisodes). */
+    suspend fun fresh(url: String): Detail {
+        cache.remove("detail|$url"); cache.remove("detail+|$url")
+        return detail(url)
+    }
+
     /** Télécharge une page en arrière-plan (page suivante d'une grille, catégorie survolée…). */
     fun prefetchPage(url: String?) {
         if (url.isNullOrEmpty() || cache.get("page|$url") != null) return

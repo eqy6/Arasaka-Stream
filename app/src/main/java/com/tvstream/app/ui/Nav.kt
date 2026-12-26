@@ -18,6 +18,8 @@ sealed interface Screen {
     data class Genres(val genres: List<NavLink>) : Screen
     data object Search : Screen
     data class Detail(val url: String, val title: String, val poster: String?) : Screen
+    /** Titre conseillé, pas encore trouvé sur le site. */
+    data class Find(val title: String, val id: String, val tv: Boolean) : Screen
     data object Settings : Screen
     data object Profiles : Screen
     data object WatchList : Screen
@@ -42,6 +44,7 @@ class Navigator(initial: List<Screen>) {
 
     fun push(s: Screen) { stack += Entry(s) }
     fun pop(): Boolean = if (stack.size > 1) { stack.removeAt(stack.lastIndex); true } else false
+    fun replace(s: Screen) { stack[stack.lastIndex] = Entry(s) }
     fun resetTo(s: Screen) { stack.clear(); stack += Entry(s) }
 }
 

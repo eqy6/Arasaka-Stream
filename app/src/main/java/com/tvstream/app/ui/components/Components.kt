@@ -161,6 +161,7 @@ fun PosterCard(
     width: Dp = com.tvstream.app.ui.LocalDims.current.cardW,
     focusRequester: FocusRequester? = null,
     requestInitialFocus: Boolean = false,
+    titleLines: Int = 2,
     onFocused: () -> Unit = {},
 ) {
     if (item.isTextOnly) {
@@ -184,7 +185,7 @@ fun PosterCard(
         }
         Spacer(Modifier.height(8.dp))
         Text(item.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, color = TvColors.Text)
+            maxLines = titleLines, overflow = TextOverflow.Ellipsis, color = TvColors.Text)
         item.subtitle?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = TvColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -199,7 +200,11 @@ fun PosterCard(
 fun rememberPoster(item: MediaItem): String? {
     val known = remember(item.url) { com.tvstream.app.data.Tmdb.cachedPosterState(item.url) }
     var p by remember(item.url) { mutableStateOf(if (known == null) null else known.ifEmpty { item.poster }) }
-    if (known == null) LaunchedEffect(item.url) { p = com.tvstream.app.data.Tmdb.poster(item) ?: item.poster }
+    if (p.isNullOrEmpty()) LaunchedEffect(item.url) {
+        // ni TMDB ni affiche enregistrée : celle de la fiche du site
+        p = (if (known == null) com.tvstream.app.data.Tmdb.poster(item) else null) ?: item.poster?.ifEmpty { null }
+            ?: if (item.url.startsWith("http")) com.tvstream.app.data.Repository.poster(item.url) else null
+    }
     return p
 }
 

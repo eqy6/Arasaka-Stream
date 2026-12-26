@@ -37,6 +37,27 @@ object Cast {
         fun search(query: String)
     }
 
+    /**
+     * TV : copie de profils demandée par un téléphone. Elle attend l'accord de la personne devant la TV
+     * (`give` = la TV donne ses profils, sinon elle reçoit ceux du téléphone).
+     */
+    class ProfileAsk(val give: Boolean, val answer: (Boolean) -> Unit)
+    var profileAsk by mutableStateOf<ProfileAsk?>(null)
+    private const val ASK_SECONDS = 45L
+    private val asking = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Affiche la question sur la TV et attend la réponse. */
+    private fun approved(give: Boolean): Boolean {
+        if (!asking.compareAndSet(false, true)) return false      // une question à la fois
+        val done = java.util.concurrent.CountDownLatch(1)
+        val yes = java.util.concurrent.atomic.AtomicBoolean(false)
+        try {
+            main.post { profileAsk = ProfileAsk(give) { ok -> yes.set(ok); profileAsk = null; done.countDown() } }
+            done.await(ASK_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            return yes.get()
+        } finally { main.post { profileAsk = null }; asking.set(false) }
+    }
+
     /** TV : dernière recherche reçue du téléphone (l'écran principal l'ouvre puis la remet à null). */
     var incomingSearch by mutableStateOf<String?>(null)
     @Volatile var tvHandler: TvHandler? = null
@@ -81,6 +102,12 @@ object Cast {
                 "toggle", "play_", "pause", "seek", "seekTo", "stop" -> {
                     main.post { h?.command(req.optString("cmd"), req.optInt("value")) }; JSONObject().put("ok", true)
                 }
+                "profilesTo" -> {
+                    val names = if (approved(give = false)) runCatching { Backup.merge(req.getString("data")) }.getOrNull() else null
+                    if (names != null) Profiles.rebase(listOf(Prefs.baseUrl, Prefs.animeBaseUrl))
+                    JSONObject().put("ok", names != null).put("names", names?.joinToString(", "))
+                }
+                "profilesFrom" -> if (approved(give = true)) JSONObject().put("ok", true).put("data", Backup.export()) else JSONObject().put("ok", false)
                 else -> JSONObject().put("ok", false)
             }
             s.getOutputStream().write((resp.toString() + "\n").toByteArray())
@@ -162,11 +189,11 @@ object Cast {
     }
 
     /** Envoie une requête à la TV ; null si injoignable. */
-    suspend fun send(dev: Device, req: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
+    suspend fun send(dev: Device, req: JSONObject, waitMs: Int = 4000): JSONObject? = withContext(Dispatchers.IO) {
         runCatching {
             Socket().use { s ->
                 s.connect(InetSocketAddress(dev.host, dev.port), 3000)
-                s.soTimeout = 4000
+                s.soTimeout = waitMs
                 s.getOutputStream().write((req.toString() + "\n").toByteArray()); s.getOutputStream().flush()
                 s.getInputStream().bufferedReader().readLine()?.let { JSONObject(it) }
             }
@@ -189,6 +216,21 @@ object Cast {
     suspend fun search(query: String): Boolean {
         val dev = target ?: return false
         return send(dev, JSONObject().put("cmd", "search").put("q", query))?.optBoolean("ok") == true
+    }
+
+    /** Copie des profils avec la TV choisie ; retourne le message à afficher. */
+    suspend fun copyProfiles(toTv: Boolean): String {
+        val dev = target ?: return "Aucune TV choisie."
+        val wait = (ASK_SECONDS.toInt() + 8) * 1000
+        val req = if (toTv) JSONObject().put("cmd", "profilesTo").put("data", Backup.export()) else JSONObject().put("cmd", "profilesFrom")
+        val r = send(dev, req, wait) ?: return "La TV ne répond pas. Ouvre Arasaka sur la TV, sur le même Wi-Fi."
+        if (!r.optBoolean("ok")) return "Rien n'a été copié : la demande n'a pas été acceptée sur la TV. Si aucune question ne s'y affiche, mets Arasaka à jour sur la TV."
+        if (toTv) return "C'est copié sur la TV : ${r.optString("names")}."
+        return runCatching {
+            val names = Backup.merge(r.getString("data"))
+            Profiles.rebase(listOf(Prefs.baseUrl, Prefs.animeBaseUrl))
+            "C'est copié ici : ${names.joinToString(", ")}."
+        }.getOrElse { it.message ?: "Copie impossible." }
     }
 
     /** Se déconnecter : les lectures repartent sur le téléphone. */

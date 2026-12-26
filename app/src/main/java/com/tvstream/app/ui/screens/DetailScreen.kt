@@ -215,10 +215,14 @@ private fun DetailContent(entry: Entry, d: Detail) {
     // toujours l'affiche de la carte (forDetail la corrige si la carte s'était trompée de titre)
     val posterImg = com.tvstream.app.data.Tmdb.cachedPosterState(d.url).let { if (it.isNullOrEmpty()) (if (tmDone || it != null) d.poster else null) else it }
     val backImg = if (tmDone) tm?.backdrop ?: d.poster else null
-    val sitePlayers = epPlayers ?: if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
+    // film annoncé : rien à regarder encore (le seul « lecteur » de la page est la bande-annonce)
+    val soon = remember(d.url) { com.tvstream.app.data.Follow.isSoon(d.url) }
+    val waiting = soon && com.tvstream.app.data.Follow.follows(d.url)
+    LaunchedEffect(d.url) { com.tvstream.app.data.Follow.read(d.url) }
+    val sitePlayers = epPlayers ?: if (soon) emptyList() else if (d.langs.isNotEmpty() && episode == null) emptyList() else d.players
     // Vidora (4K, VO + sous-titres) : dans sa propre section, pas mélangé aux lecteurs du site
     // saga, OAV, film d'un animé : numéros différents de TMDB, ces lecteurs ouvriraient un autre épisode
-    val special = remember(d) { com.tvstream.app.data.AnimeSama.isSpecial(d) }
+    val special = remember(d) { soon || com.tvstream.app.data.AnimeSama.isSpecial(d) }
     val vidora = if (special) null else com.tvstream.app.data.Tmdb.vidoraPlayer(tm, d, episode)
     // Fluxora (moteur Zenix, 1080p) : VF seulement. Sa propre section, comme Vidora.
     val fluxoraVf = if (special) null else com.tvstream.app.data.Tmdb.fluxoraPlayer(tm, d, episode, "vf")
@@ -269,6 +273,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
     // ---- Boutons de tête : reprendre (ou aller à la suite), liste, vu
     val actions: @Composable (more: @Composable () -> Unit) -> Unit = { moreButtons ->
         val label = when {
+            soon -> if (waiting) "Tu seras prévenu" else "Me prévenir à sa sortie"
             prog == null -> if (d.langs.isNotEmpty()) "Choisir un épisode" else if (players.isNotEmpty()) "Choisir un lecteur" else "Voir les options"
             prog.completed && prog.meta.series -> "Épisode suivant"
             prog.meta.series -> "Reprendre ${prog.meta.episode.orEmpty().replace(Regex("(?i)^[ée]pisode"), "l'épisode")} à ${fmtTime(prog.position)}"
@@ -276,27 +281,34 @@ private fun DetailContent(entry: Entry, d: Detail) {
             else -> "Reprendre à ${fmtTime(prog.position)}"
         }
         val go: () -> Unit = {
-            if (prog != null) scope.launch { resumeProgress(ctx, prog) { m, seek -> castOrPlay(m, seek) } }
+            if (soon) {
+                com.tvstream.app.data.Follow.toggle(d.url, d.title, posterImg ?: d.poster)
+                if (!waiting) com.tvstream.app.Alerts.ask(ctx)
+            } else if (prog != null) scope.launch { resumeProgress(ctx, prog) { m, seek -> castOrPlay(m, seek) } }
             else if (isTvUi) { if (runCatching { targetFocus.requestFocus() }.isFailure) focusMgr.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }
             else scope.launch { scroll.animateScrollTo(sectionY) }
         }
         val listed = Profiles.inList(d.url)
-        val toggleList = { Profiles.toggleList(d.url, d.title, d.poster) }
+        val toggleList = { Profiles.toggleList(d.url, d.title, d.poster); if (!listed && d.langs.isNotEmpty()) com.tvstream.app.Alerts.ask(ctx) }
         val toggleSeen = { if (filmSeen) Profiles.unmarkFilm(d.url) else Profiles.markSeen(d.url, null, null, d.title, posterImg ?: d.poster) }
+        val trailers = tm?.trailers.orEmpty()
+        val openTrailer = { com.tvstream.app.player.TrailerActivity.start(ctx, trailers) }
         if (isTvUi) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Chip(label, go, requestInitialFocus = entry.focusKey == null || entry.focusKey == "main", onFocused = { entry.focusKey = "main" })
             Chip(if (listed) "Dans ma liste" else "Ajouter à ma liste", toggleList, selected = listed,
                 requestInitialFocus = wantsFocus("list"), onFocused = { entry.focusKey = "list" })
-            if (d.langs.isEmpty()) Chip(if (filmSeen) "Vu" else "Marquer comme vu", toggleSeen, selected = filmSeen,
+            if (d.langs.isEmpty() && !soon) Chip(if (filmSeen) "Vu" else "Marquer comme vu", toggleSeen, selected = filmSeen,
                 requestInitialFocus = wantsFocus("seen"), onFocused = { entry.focusKey = "seen" })
+            if (trailers.isNotEmpty()) Chip("Bande-annonce", openTrailer, requestInitialFocus = wantsFocus("trailer"), onFocused = { entry.focusKey = "trailer" })
         } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp)).background(TvColors.Ivory).clickable(onClick = go), contentAlignment = Alignment.Center) {
                 Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = TvColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             com.tvstream.app.ui.components.ButtonFlow {
                 Chip(if (listed) "Dans ma liste" else "Ma liste", toggleList, selected = listed)
-                if (d.langs.isEmpty()) Chip(if (filmSeen) "Vu" else "Marquer comme vu", toggleSeen, selected = filmSeen)
-                moreButtons()
+                if (d.langs.isEmpty() && !soon) Chip(if (filmSeen) "Vu" else "Marquer comme vu", toggleSeen, selected = filmSeen)
+                if (trailers.isNotEmpty()) Chip("Bande-annonce", openTrailer)
+                if (!soon) moreButtons()
             }
         }
     }
@@ -361,7 +373,14 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 }
 
                 // ---- Lecteurs
-                RowTitle(
+                if (soon) {
+                    RowTitle("Prochainement")
+                    Text("Ce film n'est pas encore disponible." + (releaseText(tm?.release)?.let { " $it" } ?: "") + "\n" +
+                        (if (waiting) (if (isTvUi) "Il s'affichera sur l'accueil dès qu'on pourra le regarder." else "Tu recevras une notification dès qu'on pourra le regarder.")
+                        else if (isTvUi) "Choisis « Me prévenir à sa sortie » : il s'affichera sur l'accueil dès qu'on pourra le regarder."
+                        else "Choisis « Me prévenir à sa sortie » : tu recevras une notification dès qu'on pourra le regarder."),
+                        color = TvColors.Text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = pad, vertical = 8.dp))
+                } else RowTitle(
                     when {
                         epLoading -> "Lecteurs · chargement…"
                         d.langs.isNotEmpty() && episode == null -> "Lecteurs (choisis un épisode)"
@@ -370,7 +389,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     }
                 )
                 if (players.isEmpty()) {
-                    if (!(d.langs.isNotEmpty() && episode == null)) Text("Aucun lecteur détecté automatiquement sur cette page.", color = TvColors.TextDim,
+                    if (!soon && !(d.langs.isNotEmpty() && episode == null)) Text("Aucun lecteur détecté automatiquement sur cette page.", color = TvColors.TextDim,
                         style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = pad, vertical = 8.dp))
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
@@ -477,7 +496,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                             else Text(com.tvstream.app.data.Tmdb.cleanTitle(d.title), fontSize = 42.sp, lineHeight = 45.sp, fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.5).sp, color = TvColors.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             InfoLine(tm?.rating, listOfNotNull(if (d.langs.isNotEmpty() && !special) "Saison $season" else null) + infoLine, Modifier.padding(top = 16.dp))
-                            QualityRow(d, Modifier.padding(top = 12.dp))
+                            if (!soon) QualityRow(d, Modifier.padding(top = 12.dp))
                             Box(Modifier.widthIn(max = 600.dp)) { synopsisText() }
                             Box(Modifier.widthIn(max = 520.dp).padding(bottom = 12.dp)) { actions { castButtons() } }
                         }
@@ -495,7 +514,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     }
                 }
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    QualityRow(d, Modifier.padding(top = 12.dp))
+                    if (!soon) QualityRow(d, Modifier.padding(top = 12.dp))
                     Box(Modifier.padding(top = 16.dp)) {
                         actions { castButtons() }
                     }
@@ -534,7 +553,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                                 letterSpacing = (-0.5).sp, color = TvColors.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         InfoLine(tm?.rating, listOfNotNull(if (d.langs.isNotEmpty()) "Saison $season" else null) + infoLine, Modifier.padding(top = 14.dp))
-                        QualityRow(d, Modifier.padding(top = 10.dp))
+                        if (!soon) QualityRow(d, Modifier.padding(top = 10.dp))
                         synopsis?.let {
                             Text(it, color = TvColors.Text, style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 10.dp).widthIn(max = 500.dp))
@@ -554,6 +573,13 @@ private fun DetailContent(entry: Entry, d: Detail) {
         }
     }
 }
+
+/** « 2026-12-25 » → « Sortie au cinéma le 25 décembre 2026. » */
+private fun releaseText(iso: String?): String? = runCatching {
+    val date = java.time.LocalDate.parse(iso!!)
+    (if (date.isAfter(java.time.LocalDate.now())) "Sortie au cinéma le " else "Au cinéma depuis le ") +
+        date.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.FRANCE)) + "."
+}.getOrNull()
 
 /** Vignette d'épisode : image, numéro, titre ; barre de progression, « Vu », et contour quand il est choisi. */
 @Composable

@@ -93,6 +93,35 @@ object Prefs {
         get() = sp.getBoolean("sharpen", true)
         set(v) = sp.edit().putBoolean("sharpen", v).apply()
 
+    /** Un lecteur ne marche pas : le suivant est essayé tout seul. */
+    var autoPlayer: Boolean
+        get() = sp.getBoolean("auto_player", true)
+        set(v) = sp.edit().putBoolean("auto_player", v).apply()
+
+    /** Bouton « Passer l'intro » dans les séries. */
+    var skipIntro: Boolean
+        get() = sp.getBoolean("skip_intro", true)
+        set(v) = sp.edit().putBoolean("skip_intro", v).apply()
+
+    /** Surveiller les nouveaux épisodes et les films attendus. */
+    var alerts: Boolean
+        get() = sp.getBoolean("alerts", true)
+        set(v) = sp.edit().putBoolean("alerts", v).apply()
+
+    /** Prévenir pour tous les films « Prochainement », pas seulement ceux choisis. */
+    var alertAllSoon: Boolean
+        get() = sp.getBoolean("alert_all_soon", false)
+        set(v) = sp.edit().putBoolean("alert_all_soon", v).apply()
+
+    var lastAlertCheck: Long
+        get() = sp.getLong("last_alert_check", 0)
+        set(v) = sp.edit().putLong("last_alert_check", v).apply()
+
+    /** Autorisation des notifications déjà demandée d'office une fois. */
+    var alertsAsked: Boolean
+        get() = sp.getBoolean("alerts_asked", false)
+        set(v) = sp.edit().putBoolean("alerts_asked", v).apply()
+
     /** Adresse IP d'une TV ajoutée à la main pour « Caster ». */
     var castManualHost: String?
         get() = sp.getString("cast_manual_host", null)
