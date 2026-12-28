@@ -417,6 +417,10 @@ class PlayerActivity : Activity() {
     private var playerSrc = ""
     private val failedFrames = HashSet<String>()
 
+    /** Hébergeur fermé, son domaine est en vente (Evoload → parklogic.com, même chemin) : inutile d'attendre 35 s. */
+    private fun parked(path: String) = ui.post { parkedPaths += path; if (playing && Uri.parse(playerSrc).path == path) playerDead() }
+    private val parkedPaths = HashSet<String>()
+
     private fun frameFailed(url: String) = ui.post { failedFrames += url; if (url == playerSrc && playing) playerDead() }
 
     private fun playerDead() {
@@ -507,6 +511,7 @@ class PlayerActivity : Activity() {
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val u = request.url.toString()
+            if (request.url.host?.endsWith("parklogic.com") == true) { parked(request.url.path.orEmpty()); return AdBlocker.emptyResponse() }
             if (AdBlocker.isBlocked(u, request.isForMainFrame)) return AdBlocker.emptyResponse()
             // la page ouverte elle-même (site d'animés, nouveau domaine…) : ses images, styles et scripts ne sont pas des pubs.
             // Comparés au seul site de films (Prefs.baseHost), ils étaient tous bloqués → page sans images ni mise en forme.
@@ -514,6 +519,7 @@ class PlayerActivity : Activity() {
             // Vidora / Fluxora : vidéo et sous-titres viennent de nombreux serveurs (vidéo déguisée en .png) → pas de blocage strict,
             // seulement la liste de pubs ci-dessus et les pop-ups / redirections
             if (isEmbed) return null
+            if (AdBlocker.isMediaRequest(request.requestHeaders)) return null
             if (mode != MODE_VIDEO && !request.isForMainFrame) {
                 // mode web / pilotage : iframes de lecteurs autorisées (et mémorisées), le reste tiers = pub
                 val host = request.url.host
@@ -705,7 +711,7 @@ class PlayerActivity : Activity() {
         if (switching) return
         android.util.Log.i("TVStream", "lecteur résolu : $url")
         playerSrc = url
-        if (url in failedFrames) ui.post { playerDead() }
+        if (url in failedFrames || Uri.parse(url).path in parkedPaths) ui.post { playerDead() }
         // L'iframe reste dans la page du site (Referer, cookies, contexte iframe identiques au web)
         mode = MODE_THEATER
         cursor.shown = false

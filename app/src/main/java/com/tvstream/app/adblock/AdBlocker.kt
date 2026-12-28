@@ -88,7 +88,17 @@ object AdBlocker {
         if (sameSite(h, pageHost) || isCdn(h) || trusted.any { sameSite(it, h) || sisterDomain(it, h) }) return false
         // reCAPTCHA invisible (google.com/recaptcha) : certains lecteurs (mixdrop) attendent son jeton
         if (uri.path.orEmpty().startsWith("/recaptcha/") && (h == "www.google.com" || h == "google.com")) return false
+        // Dood vérifie que son serveur vidéo répond en y chargeant cette petite image ; sinon « Network error »
+        if (uri.path == "/favicon.ico") return false
         return !mediaHint.containsMatchIn(uri.path.orEmpty() + (if (uri.query != null) "?" else ""))
+    }
+
+    /**
+     * Demande faite par la balise vidéo elle-même : c'est le film, même sur un domaine inconnu
+     * (Playmogo / Dood : cloudatacdn.com, adresse sans extension). Chrome y demande des morceaux, sans compression.
+     */
+    fun isMediaRequest(headers: Map<String, String>): Boolean = headers.any { (k, v) ->
+        (k.equals("Range", true) && v.startsWith("bytes=")) || (k.equals("Accept-Encoding", true) && v.startsWith("identity"))
     }
 
     /** Domaines « frères » d'un lecteur : même squelette sans voyelles (mixdrop.top ↔ mxdrop.click). */

@@ -219,13 +219,19 @@
       }
     }, false);
   }
-  var mediaErrors = 0, emptyLoads = 0;
+  var mediaErrors = 0, emptyLoads = 0, netErrors = 0;
+  // Dood / Playmogo remplacent toute la page par ce message quand la vidéo ne vient pas
+  function netError() {
+    return window.top !== window && window.innerWidth >= 500 && window.innerHeight >= 250 && document.body &&
+      /network error!?\s*please reload the page/i.test(document.body.innerText.slice(0, 300));
+  }
   setInterval(function () {
     var v = mainVideo();
     // vidéo refusée par le navigateur et jamais démarrée : le lecteur a 9 s pour essayer une autre source
     if (v && v.error && !(v.currentTime > 0)) { if (++mediaErrors === 3) bridge('onMediaError'); } else mediaErrors = 0;
     // vidéo lancée mais toujours vide après 27 s : la source ne répond pas
     if (v && !v.error && !v.paused && v.readyState === 0 && !(v.currentTime > 0)) { if (++emptyLoads === 9) bridge('onMediaError'); } else emptyLoads = 0;
+    if (!v && netError()) { if (++netErrors === 2) bridge('onMediaError'); } else netErrors = 0;
     if (v && v.duration > 0 && isFinite(v.duration) && v.currentTime > 0) bridge('onProgress', v.currentTime, v.duration);
   }, 3000);
   document.addEventListener('pause', function (e) {
