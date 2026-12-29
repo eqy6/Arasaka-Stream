@@ -454,7 +454,8 @@ internal fun ResumeRow(entry: Entry) {
                     progress = if (p.completed) 1f else p.fraction,
                     onClick = {
                         scope.launch {
-                            if (!resumeProgress(ctx, p)) nav.push(Screen.Detail(p.meta.pageUrl, p.meta.title, p.meta.poster))
+                            // série, animé : la fiche est glissée sous le lecteur, Retour y ramène (épisodes, suite…)
+                            if (!resumeProgress(ctx, p) || p.meta.series) nav.push(Screen.Detail(p.meta.pageUrl, p.meta.title, p.meta.poster))
                         }
                     },
                     onRemove = { asked = p },

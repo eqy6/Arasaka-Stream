@@ -16,7 +16,7 @@ Arasaka rassemble des films, des séries et des animés en français dans une se
 
 - **Profils** : chacun a son avatar, sa langue (VF ou VOSTFR), sa liste et ses reprises.
 - **Catalogue** : films, séries, animés, genres et recherche.
-- **Suivi** : « Reprendre », épisodes et films déjà vus.
+- **Suivi** : « Reprendre », épisodes et films déjà vus, bouton « Épisode suivant » au générique.
 - **Alertes** (téléphone, tablette et TV) : nouvel épisode d'une série suivie, ou sortie d'un film annoncé dans « Prochainement ». Avec une notification sur téléphone et tablette.
 - **Bandes-annonces** (téléphone, tablette et TV) : sur la fiche des films, séries et animés, quand il y en a une.
 - **Passer l'intro** (téléphone, tablette et TV) : souvent trouvée toute seule pour les animés.

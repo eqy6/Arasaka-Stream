@@ -52,6 +52,9 @@ suspend fun resumeProgress(
     return true
 }
 
+/** À partir de quelle seconde proposer l'épisode suivant : début du générique s'il est connu, sinon 1 min 30 avant la fin. */
+internal fun nextOfferAt(duration: Double, credits: Double?): Double = credits ?: (duration - 90)
+
 /** Épisode suivant, même langue, même lecteur (par nom ; Vidora reste Vidora) si possible. */
 suspend fun nextEpisodeMeta(m: WatchMeta): WatchMeta? {
     val d = Repository.detail(m.pageUrl)

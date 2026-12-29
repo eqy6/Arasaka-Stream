@@ -65,6 +65,7 @@ class PlayerActivity : Activity() {
         private const val EXTRA_PL_FIRST = "plFirst"
         private const val EXTRA_TRIED = "tried"
         private const val EXTRA_NOTE = "note"
+        private const val COUNTDOWN = 10
         /** Domaines du lecteur Vidora (pas des pubs). */
         private val VIDORA_HOSTS = listOf("vidora.ac", "hls.lol")
 
@@ -115,7 +116,7 @@ class PlayerActivity : Activity() {
     private lateinit var cursor: CursorView
     private lateinit var hint: TextView
     private lateinit var overlay: TextView
-    private lateinit var nextBox: TextView
+    private lateinit var nextBox: NextButton
     private lateinit var introBox: TextView
     private var driverStarted = false
     private var meta: WatchMeta? = null
@@ -222,12 +223,7 @@ class PlayerActivity : Activity() {
         root.addView(cursor, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 48 })
-        nextBox = TextView(this).apply {
-            setTextColor(0xFFFFFFFF.toInt()); textSize = 18f
-            setBackgroundColor(0xE6141820.toInt()); setPadding(40, 26, 40, 26)
-            visibility = View.GONE
-            setOnClickListener { launchNext() }
-        }
+        nextBox = NextButton(this).apply { setOnClickListener { launchNext() } }
         root.addView(nextBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             android.view.Gravity.BOTTOM or android.view.Gravity.END).apply { bottomMargin = (resources.displayMetrics.heightPixels * 0.17f).toInt(); marginEnd = 64 })
         introBox = TextView(this).apply {
@@ -341,6 +337,7 @@ class PlayerActivity : Activity() {
             ui.post {
                 maybeSave(false)
                 trackIntro(pos, dur)
+                trackNext(pos, dur)
                 // certains lecteurs ne signalent pas la fin : à 2 s de la fin d'un épisode, on lance le compte à rebours
                 if (dur > 300 && pos >= dur - 2.5) startNextCountdown()
             }
@@ -693,7 +690,8 @@ class PlayerActivity : Activity() {
         if (!force && now - lastSaved < 10_000) return
         if (lastDur <= 0) return
         lastSaved = now
-        Profiles.saveProgress(m, lastPos, lastDur)
+        // quitté pendant le générique : épisode terminé, la fiche propose le suivant
+        Profiles.saveProgress(m, if (isFinishing && nextBox.shown) lastDur else lastPos, lastDur)
     }
 
     private fun onPlayerResolved(url: String) {
@@ -798,7 +796,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun openIntro(text: String, ms: Long) {
-        if (nextBox.visibility == View.VISIBLE) return
+        if (nextBox.shown) return
         introBox.text = text
         introBox.visibility = View.VISIBLE
         introBox.alpha = 0f; introBox.translationX = 60f
@@ -905,9 +903,10 @@ class PlayerActivity : Activity() {
         }
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         if (mode == MODE_PAGE) { if (code == KeyEvent.KEYCODE_BACK) finish(); return true }
-        if (nextBox.visibility == View.VISIBLE) when (code) {
+        // flèche bas : boutons du lecteur (pause…), OK y sert alors à valider
+        if (nextBox.shown && !navOn && !cursor.shown) when (code) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (event.repeatCount == 0) launchNext(); return true }
-            KeyEvent.KEYCODE_BACK -> { if (event.repeatCount == 0) cancelNext(); return true }
+            KeyEvent.KEYCODE_BACK -> { if (event.repeatCount == 0) finish(); return true }
         }
         else if (introBox.visibility == View.VISIBLE && !navOn && !cursor.shown) when (code) {
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (event.repeatCount == 0) introOk(); return true }
@@ -1079,11 +1078,12 @@ class PlayerActivity : Activity() {
         ui.removeCallbacks(endSeekTaps); ui.postDelayed(endSeekTaps, 800)
     }
 
+    private fun touches(v: View, e: MotionEvent) = v.visibility == View.VISIBLE && e.x >= v.left && e.x <= v.right && e.y >= v.top && e.y <= v.bottom
+
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        if (isTv || !playing || !videoDetected || nextBox.visibility == View.VISIBLE) return super.dispatchTouchEvent(e)
-        // bouton « Passer l'intro » : appui direct, sans attendre un éventuel double appui
-        if (e.actionMasked == MotionEvent.ACTION_DOWN && heldDown == null && introBox.visibility == View.VISIBLE &&
-            e.x >= introBox.left && e.x <= introBox.right && e.y >= introBox.top && e.y <= introBox.bottom) return super.dispatchTouchEvent(e)
+        if (isTv || !playing || !videoDetected) return super.dispatchTouchEvent(e)
+        // boutons « Passer l'intro » et « Épisode suivant » : appui direct, sans attendre un éventuel double appui
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && heldDown == null && (touches(introBox, e) || touches(nextBox, e))) return super.dispatchTouchEvent(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val side = sideOf(e)
@@ -1156,53 +1156,86 @@ class PlayerActivity : Activity() {
         .put("pos", lastPos).put("dur", lastDur).put("video", videoDetected)
         .put("playing", SystemClock.elapsedRealtime() - lastMoveAt < 4500)
 
-    // ------------------------------------------------------------ épisode suivant automatique
-    private var nextState = 0          // 0 = rien, 1 = compte à rebours, 2 = annulé / lancé
+    // ------------------------------------------------------------ épisode suivant : bouton au générique, puis compte à rebours
+    private var nextState = 0          // 0 = rien ou bouton du générique, 1 = compte à rebours, 2 = lancé / dernier épisode
     private var nextMeta: WatchMeta? = null
-    private var countdown = 10
+    private var nextNone = false       // dernier épisode disponible
+    private var nextJob: kotlinx.coroutines.Job? = null
+    private var nextTry = 0L
+    private var countdown = COUNTDOWN
+    private var credits: Double? = null
+    private var creditsAsked = false
+
+    private val canNext get() = meta?.let { it.series && it.episodeIndex >= 0 } == true && playing
+
+    private fun trackNext(pos: Double, dur: Double) {
+        val m = meta ?: return
+        if (!canNext || dur < 300 || nextState != 0) return
+        if (!creditsAsked) {
+            creditsAsked = true
+            scope.launch {
+                credits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.tvstream.app.data.Intro.outro(m, dur) }.getOrNull() }?.start
+                credits?.let { android.util.Log.i("TVStream", "GENERIQUE $it / $dur") }
+            }
+        }
+        val at = com.tvstream.app.ui.nextOfferAt(dur, credits)
+        if (pos >= at - 45) findNext()
+        if (pos < at - 1) nextBox.hide()      // revenu en arrière
+        else if (nextMeta != null) {
+            if (introBox.visibility == View.VISIBLE) closeIntro()
+            nextBox.show("Épisode suivant" + if (isTv) "  ·  OK" else "")
+        }
+    }
+
+    /** Cherche l'épisode suivant ; sans réseau, nouvel essai un peu plus tard. */
+    private fun findNext() {
+        val m = meta ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (nextMeta != null || nextNone || nextJob?.isActive == true || (nextTry > 0 && now - nextTry < 10_000 && nextState != 1)) return
+        nextTry = now
+        nextJob = scope.launch {
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.tvstream.app.ui.nextEpisodeMeta(m) } }
+                .onSuccess { nextMeta = it; nextNone = it == null }
+            if (nextMeta == null && nextState == 1) stopCountdown()
+        }
+    }
+
+    private fun stopCountdown() {
+        nextState = 2; ui.removeCallbacks(tickNext); nextBox.hide()
+        toast(if (nextNone) "Dernier épisode disponible" else "Épisode suivant introuvable")
+    }
+
     private val tickNext = object : Runnable {
         override fun run() {
             if (nextState != 1) return
             val m = nextMeta
             if (m != null && countdown <= 0) { launchNext(); return }
-            nextBox.text = if (m == null) "Recherche de l'épisode suivant…"
-                else "Épisode suivant : ${m.episode ?: ""} dans $countdown s\n" +
-                    (if (isTv) "OK : lancer maintenant · Retour : annuler" else "Touche ici pour lancer · Retour : annuler")
-            if (m != null) countdown--
+            if (m == null) nextBox.show("Épisode suivant…")
+            else {
+                nextBox.show("${m.episode?.replace(Regex("(?i)^[ée]pisode"), "Épisode") ?: "Épisode suivant"} dans $countdown s" + if (isTv) "  ·  OK" else "", 1f - countdown / COUNTDOWN.toFloat())
+                countdown--
+            }
             ui.postDelayed(this, 1000)
         }
     }
 
     private fun startNextCountdown() {
-        val m = meta ?: return
-        if (nextState != 0 || !Prefs.autoNext || !m.series || m.episodeIndex < 0 || !playing) return
-        nextState = 1; countdown = 10
+        if (nextState != 0 || !Prefs.autoNext || !canNext) return
+        nextState = 1
         closeIntro()
-        nextBox.visibility = View.VISIBLE
+        if (nextNone) { stopCountdown(); return }
+        findNext()
         ui.post(tickNext)
-        scope.launch {
-            val nm = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.tvstream.app.ui.nextEpisodeMeta(m) } }.getOrNull()
-            if (nextState != 1) return@launch
-            if (nm == null) { nextState = 2; nextBox.visibility = View.GONE; toast("Dernier épisode disponible"); return@launch }
-            nextMeta = nm
-        }
     }
 
     private fun launchNext() {
         val nm = nextMeta ?: return
-        if (nextState != 1) return
+        if (nextState == 2) return
         nextState = 2
-        if (lastDur > 0) { lastPos = lastDur; maybeSave(true) }     // épisode actuel marqué terminé
+        android.util.Log.i("TVStream", "EPISODE_SUIVANT ${nm.episode}")
         startWatch(this, nm, 0.0)
-        finish()
+        finish()                    // onPause : l'épisode actuel est enregistré comme terminé (bouton affiché)
     }
-
-    private fun cancelNext() {
-        nextState = 2
-        nextBox.visibility = View.GONE
-        ui.removeCallbacks(tickNext)
-    }
-
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
     private var presenceId = 0L

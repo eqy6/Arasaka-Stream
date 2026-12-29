@@ -26,24 +26,28 @@ object Intro {
     fun mark(m: WatchMeta, r: Range) = Prefs.putString(key(m), "${r.start}|${r.end}")
 
     /** Intro de cet épisode, null si on ne la connaît pas. À appeler hors du fil de l'interface. */
-    fun find(m: WatchMeta, duration: Double): Range? {
-        marked(m)?.let { return it }
+    fun find(m: WatchMeta, duration: Double): Range? = marked(m) ?: aniSkip(m, duration, listOf("op", "mixed-op"))
+
+    /** Générique de fin (animés). À appeler hors du fil de l'interface. */
+    fun outro(m: WatchMeta, duration: Double): Range? = aniSkip(m, duration, listOf("ed", "mixed-ed"))?.takeIf { it.start > duration * 0.6 }
+
+    private fun aniSkip(m: WatchMeta, duration: Double, types: List<String>): Range? {
         if (!m.series || !Repository.isAnime(m.pageUrl)) return null
         // saga, OAV, film : numéros différents
         if (AnimeSama.isSite(m.pageUrl) && !Regex(""" - Saison \d+$""").containsMatchIn(m.title)) return null
         val ep = Regex("""\d+""").find(m.episode.orEmpty())?.value?.toIntOrNull() ?: return null
         val (mal, n) = locate(chain(Tmdb.cleanTitle(m.title)), Tmdb.seasonOf(m.title), ep) ?: return null
-        val body = Http.get("https://api.aniskip.com/v2/skip-times/$mal/$n?types=op&types=mixed-op&episodeLength=0").second
-        return parse(body, duration)
+        val body = Http.get("https://api.aniskip.com/v2/skip-times/$mal/$n?${types.joinToString("&") { "types=$it" }}&episodeLength=0").second
+        return parse(body, duration, types)
     }
 
-    /** Réponse AniSkip → intro. Écartée si la vidéo n'a pas à peu près la même durée (autre montage : l'intro serait ailleurs). */
-    internal fun parse(body: String, duration: Double): Range? {
+    /** Réponse AniSkip → intro (ou générique de fin). Écartée si la vidéo n'a pas à peu près la même durée (autre montage : l'intro serait ailleurs). */
+    internal fun parse(body: String, duration: Double, types: List<String> = listOf("op", "mixed-op")): Range? {
         val arr = runCatching { JSONObject(body).optJSONArray("results") }.getOrNull() ?: return null
         return (0 until arr.length()).map { arr.getJSONObject(it) }
-            .filter { it.optString("skipType") in listOf("op", "mixed-op") }
+            .filter { it.optString("skipType") in types }
             .filter { o -> o.optDouble("episodeLength", 0.0).let { it <= 0 || kotlin.math.abs(it - duration) <= 60 } }
-            .sortedBy { if (it.optString("skipType") == "op") 0 else 1 }
+            .sortedBy { if (it.optString("skipType") == types[0]) 0 else 1 }
             .firstNotNullOfOrNull { o ->
                 val i = o.optJSONObject("interval") ?: return@firstNotNullOfOrNull null
                 Range(i.optDouble("startTime"), i.optDouble("endTime")).takeIf { it.end - it.start in 20.0..240.0 }

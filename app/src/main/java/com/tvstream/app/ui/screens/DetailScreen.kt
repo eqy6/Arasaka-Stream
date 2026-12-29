@@ -187,6 +187,24 @@ private fun DetailContent(entry: Entry, d: Detail) {
             else -1
         )
     }
+    // revenu du lecteur sur un autre épisode (terminé, ou enchaîné) : la fiche suit
+    val mainFocus = remember { FocusRequester() }
+    val epRow = rememberLazyListState((epIdx - 1).coerceAtLeast(0))
+    val watched = prog?.takeIf { it.meta.series }?.let { "${it.meta.lang}|${it.meta.episodeIndex}|${it.completed}" }
+    var followed by rememberSaveable { mutableStateOf(watched) }
+    LaunchedEffect(watched) {
+        if (watched == followed) return@LaunchedEffect
+        followed = watched
+        val p = prog ?: return@LaunchedEffect
+        val li = d.langs.indexOfFirst { it.lang == p.meta.lang }.takeIf { it >= 0 } ?: return@LaunchedEffect
+        val ei = (p.meta.episodeIndex + if (p.completed) 1 else 0).takeIf { it in d.langs[li].episodes.indices } ?: return@LaunchedEffect
+        if (li == langIdx && ei == epIdx) return@LaunchedEffect
+        langIdx = li; epIdx = ei
+        kotlinx.coroutines.delay(120)
+        runCatching { epRow.scrollToItem((ei - 1).coerceAtLeast(0)) }
+        // TV : les lecteurs affichés ont changé, on se place sur « Épisode suivant » / « Reprendre »
+        runCatching { mainFocus.requestFocus() }
+    }
     var epPlayers by remember { mutableStateOf<List<Player>?>(null) }
     var epLoading by remember { mutableStateOf(false) }
     var focusPlayersTick by remember { mutableIntStateOf(0) }
@@ -272,11 +290,16 @@ private fun DetailContent(entry: Entry, d: Detail) {
 
     // ---- Boutons de tête : reprendre (ou aller à la suite), liste, vu
     val actions: @Composable (more: @Composable () -> Unit) -> Unit = { moreButtons ->
+        val epName = prog?.meta?.episode.orEmpty().replace(Regex("(?i)^[ée]pisode"), "l'épisode")
+        // dernier épisode disponible déjà vu : rien après, on propose de le revoir
+        val upToDate = prog != null && prog.completed && prog.meta.series &&
+            (d.langs.firstOrNull { it.lang == prog.meta.lang } ?: d.langs.firstOrNull())?.episodes?.getOrNull(prog.meta.episodeIndex + 1) == null
         val label = when {
             soon -> if (waiting) "Tu seras prévenu" else "Me prévenir à sa sortie"
             prog == null -> if (d.langs.isNotEmpty()) "Choisir un épisode" else if (players.isNotEmpty()) "Choisir un lecteur" else "Voir les options"
+            upToDate -> "Revoir $epName"
             prog.completed && prog.meta.series -> "Épisode suivant"
-            prog.meta.series -> "Reprendre ${prog.meta.episode.orEmpty().replace(Regex("(?i)^[ée]pisode"), "l'épisode")} à ${fmtTime(prog.position)}"
+            prog.meta.series -> "Reprendre $epName à ${fmtTime(prog.position)}"
             prog.completed -> "Revoir"
             else -> "Reprendre à ${fmtTime(prog.position)}"
         }
@@ -284,7 +307,8 @@ private fun DetailContent(entry: Entry, d: Detail) {
             if (soon) {
                 com.tvstream.app.data.Follow.toggle(d.url, d.title, posterImg ?: d.poster)
                 if (!waiting) com.tvstream.app.Alerts.ask(ctx)
-            } else if (prog != null) scope.launch { resumeProgress(ctx, prog) { m, seek -> castOrPlay(m, seek) } }
+            } else if (upToDate) scope.launch { castOrPlay(prog!!.meta, 0.0) }
+            else if (prog != null) scope.launch { resumeProgress(ctx, prog) { m, seek -> castOrPlay(m, seek) } }
             else if (isTvUi) { if (runCatching { targetFocus.requestFocus() }.isFailure) focusMgr.moveFocus(androidx.compose.ui.focus.FocusDirection.Down) }
             else scope.launch { scroll.animateScrollTo(sectionY) }
         }
@@ -294,7 +318,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
         val trailers = tm?.trailers.orEmpty()
         val openTrailer = { com.tvstream.app.player.TrailerActivity.start(ctx, trailers) }
         if (isTvUi) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Chip(label, go, requestInitialFocus = entry.focusKey == null || entry.focusKey == "main", onFocused = { entry.focusKey = "main" })
+            Chip(label, go, focusRequester = mainFocus, requestInitialFocus = entry.focusKey == null || entry.focusKey == "main", onFocused = { entry.focusKey = "main" })
             Chip(if (listed) "Dans ma liste" else "Ajouter à ma liste", toggleList, selected = listed,
                 requestInitialFocus = wantsFocus("list"), onFocused = { entry.focusKey = "list" })
             if (d.langs.isEmpty() && !soon) Chip(if (filmSeen) "Vu" else "Marquer comme vu", toggleSeen, selected = filmSeen,
@@ -355,7 +379,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 // ---- Épisodes : vignettes
                 if (lang != null && lang.episodes.isNotEmpty()) {
                     RowTitle("Épisodes", "${lang.episodes.size}")
-                    LazyRow(state = rememberLazyListState((epIdx - 1).coerceAtLeast(0)), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
+                    LazyRow(state = epRow, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
                         itemsIndexed(lang.episodes, key = { i, e -> "${lang.lang}|$i|${e.name}" }) { i, ep ->
                             val key = "ep|$i"
                             val current = prog != null && !prog.completed && prog.meta.episode == ep.name && prog.meta.lang == lang.lang
