@@ -68,7 +68,10 @@
     '{display:none!important;visibility:hidden!important;pointer-events:none!important}',
     'video{object-fit:contain!important;background:#000}',
     // boutons affichés (télécommande) : affichage classique, sinon l'image peut se retrouver en petit dans un coin
-    'html.__tvnav video{filter:brightness(1.01)!important}'
+    'html.__tvnav video{filter:brightness(1.01)!important}',
+    // Fluxora, film lancé : langue et sources posées sur l'image. Le site ne les cache que si son lecteur le prévient,
+    // et ce message se perd parfois → elles restaient affichées tout le film.
+    'html.__tvflux #zx-embed .zx-lang,html.__tvflux #zx-embed .zx-source-picker,html.__tvflux #zx-embed #zx-vo-fullscreen{display:none!important}'
   ].join('');
   function addCss() {
     try {
@@ -161,6 +164,7 @@
   function act(cmd, val) {
     if (cmd === 'report') { reported = false; reportVideo(); checkDead(); return; }
     if (cmd === 'fluxStop') { fluxStopped = true; return; }   // vidéo lancée : plus d'auto-clic du gate Fluxora
+    if (cmd === 'fluxClean') { if (IS_FLUX) { addCss(); document.documentElement.classList.add('__tvflux'); } return; }
     if (cmd === 'theater') { tvTheater = !!val; return; }
     if (cmd === 'navOn') { navStart(); return; }
     if (cmd === 'navOff') { navStop(); return; }

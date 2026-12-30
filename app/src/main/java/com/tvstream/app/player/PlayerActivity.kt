@@ -335,6 +335,8 @@ class PlayerActivity : Activity() {
             lastPos = pos; lastDur = dur
             if (pos > 1) recordOutcome(true)      // réussite seulement quand la vidéo avance (une balise vidéo peut rester vide)
             ui.post {
+                // répété à chaque fois : la page du lecteur peut se recharger en cours de film
+                if (isFluxora && pos > 1) js("fluxClean")
                 maybeSave(false)
                 trackIntro(pos, dur)
                 trackNext(pos, dur)
