@@ -206,6 +206,7 @@
     else if (name === 'onVideoHost') window.TvBridge.onVideoHost(String(a), Number(b) || 0);
     else if (name === 'onFullscreenExit') window.TvBridge.onFullscreenExit();
     else if (name === 'onEnded') window.TvBridge.onEnded();
+    else if (name === 'onPaused') window.TvBridge.onPaused(!!a);
     else if (name === 'onMediaError') window.TvBridge.onMediaError();
     else if (name === 'onAdOpen') window.TvBridge.onAdOpen(String(a));
   }
@@ -241,6 +242,12 @@
   document.addEventListener('pause', function (e) {
     var v = e.target; if (v && v.tagName === 'VIDEO' && v.duration > 0) bridge('onProgress', v.currentTime, v.duration);
   }, true);
+  // pause : le compte à rebours de l'épisode suivant attend
+  ['pause', 'playing'].forEach(function (k) {
+    document.addEventListener(k, function (e) {
+      if (e.target && e.target.tagName === 'VIDEO' && e.target === mainVideo()) bridge('onPaused', k === 'pause');
+    }, true);
+  });
   // fin de la vidéo → épisode suivant (côté app)
   document.addEventListener('ended', function (e) {
     var v = e.target; if (v && v.tagName === 'VIDEO' && v.duration > 60) bridge('onEnded');

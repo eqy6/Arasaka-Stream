@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
+import com.tvstream.app.ui.components.TvLazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -55,7 +55,7 @@ internal fun NewsRow(entry: Entry) {
         }
         val rowState = rememberLazyListState()
         val row = rememberRowEntry(rowState, entry.focusKey) { it.startsWith("n|") }
-        LazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        TvLazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = LocalDims.current.pad, vertical = if (LocalIsTv.current) 16.dp else 12.dp)) {
             itemsIndexed(items, key = { _, it -> "n|" + it.url }) { i, it ->
                 val key = "n|${it.url}"

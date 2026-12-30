@@ -29,6 +29,18 @@ object Follow {
             else cur + Profiles.ListItem(url, title, poster, System.currentTimeMillis()))
     }
 
+    /** Séries suivies : commencées depuis peu, puis celles de la liste. */
+    fun series(id: String?): List<Profiles.ListItem> {
+        val now = System.currentTimeMillis()
+        return (started(id, now).map { Profiles.ListItem(it.meta.pageUrl, it.meta.title, it.meta.poster, it.updatedAt) } + listed(id)).distinctBy { it.url }.take(40)
+    }
+
+    /** Films annoncés que le profil attend. */
+    fun films(id: String?): List<Profiles.ListItem> = (Profiles.items(SOON, id) + Profiles.watchList(id).filter { isSoon(it.url) }).distinctBy { it.url }.take(40)
+
+    private fun started(id: String?, now: Long) = Profiles.progressList(id).filter { it.meta.series && now - it.updatedAt < STALE_MS }
+    private fun listed(id: String?) = Profiles.watchList(id).filter { !isSoon(it.url) && Tmdb.tvFromUrl(it.url) != false }
+
     fun news() = Profiles.items(NEWS)
 
     /** Fiche ouverte : la nouveauté est vue. */
@@ -91,9 +103,7 @@ object Follow {
             }
 
             // séries commencées (dans leur langue) puis celles de la liste (langue du profil)
-            val started = Profiles.progressList(p.id).filter { it.meta.series && now - it.updatedAt < STALE_MS }
-            val series = started.map { it.meta.pageUrl to it.meta.lang } +
-                Profiles.watchList(p.id).filter { !isSoon(it.url) && Tmdb.tvFromUrl(it.url) != false }.map { it.url to null }
+            val series = started(p.id, now).map { it.meta.pageUrl to it.meta.lang } + listed(p.id).map { it.url to null }
             val saved = Profiles.items(EPS, p.id).associateBy { it.url }.toMutableMap()
             for ((url, lang) in series.distinctBy { it.first }.take(40)) {
                 val d = open(url) ?: continue

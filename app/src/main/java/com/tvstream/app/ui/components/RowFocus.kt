@@ -18,14 +18,14 @@ import androidx.compose.ui.unit.dp
  * TV : en arrivant dans une rangée (▲ ou ▼), on se place sur la carte la plus à gauche,
  * ou sur la dernière carte choisie si on était déjà venu. Sans ça, Android prend la carte la plus proche en dessous.
  */
-class RowEntry(tv: Boolean, state: LazyListState, initial: String?) {
+class RowEntry(tv: Boolean, state: LazyListState, initial: String?, scroll: TvScroll? = null) {
     private val fr = FocusRequester()
     private var last by mutableStateOf(initial)
     private val first by derivedStateOf { state.firstVisibleItemIndex }
 
     @OptIn(ExperimentalComposeUiApi::class)
     val modifier: Modifier = if (!tv) Modifier
-        else Modifier.focusProperties { @Suppress("DEPRECATION") enter = { fr } }.focusGroup()
+        else Modifier.tvAnchor(scroll).focusProperties { @Suppress("DEPRECATION") enter = { fr } }.focusGroup()
 
     /** Seules la carte quittée et la carte choisie sont redessinées (avant : toutes celles à l'écran). À donner à chaque carte : [leftmost] = carte la plus à gauche de l'élément n° [i] de la rangée. */
     @Composable
@@ -42,7 +42,8 @@ class RowEntry(tv: Boolean, state: LazyListState, initial: String?) {
 @Composable
 fun rememberRowEntry(state: LazyListState, focusKey: String?, owns: (String) -> Boolean): RowEntry {
     val tv = com.tvstream.app.ui.LocalIsTv.current
-    return remember(state) { RowEntry(tv, state, focusKey?.takeIf(owns)) }
+    val scroll = LocalTvScroll.current?.takeIf { !it.cards }
+    return remember(state) { RowEntry(tv, state, focusKey?.takeIf(owns), scroll) }
 }
 
 /** Position d'une page à rangées. TV : les rangées juste au-dessus et en dessous de l'écran restent prêtes. */

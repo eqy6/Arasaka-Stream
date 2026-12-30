@@ -29,6 +29,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import com.tvstream.app.ui.components.Avatar
 import com.tvstream.app.ui.components.TvFocusable
+import com.tvstream.app.ui.components.tvAnchor
+import com.tvstream.app.ui.components.tvPage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,7 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import com.tvstream.app.ui.components.TvLazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -146,25 +148,17 @@ private fun HomeContent(entry: Entry, home: HomeData) {
         }
     }
 
-    // sur le bandeau, tout est déjà visible : pas de défilement automatique (la page descendait puis remontait)
-    val usual = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
-    val onHero = remember { booleanArrayOf(startOnHero) }
-    val scrollSpec = remember(usual) {
-        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
-                if (onHero[0]) 0f else usual.calculateScrollDistance(offset, size, containerSize)
-        }
-    }
+    val scroll = com.tvstream.app.ui.components.rememberTvScroll(listState, cards = false)
 
     val ambient = com.tvstream.app.ui.theme.rememberAmbient()
     Box(Modifier.fillMaxSize().ambientBackground()) {
         if (item != null) HeroBackdrop(item, heroFocused || !down) {
             if (listState.firstVisibleItemIndex > 0) 0f else (1f - listState.firstVisibleItemScrollOffset / 420f).coerceIn(0f, 1f)
         }
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides scrollSpec) {
+        com.tvstream.app.ui.components.TvScrollPage(scroll) {
         LazyColumn(
             // la page s'efface en passant sous la barre d'onglets : couleur du fond posée dessus (un calque plein écran faisait ramer les TV)
-            Modifier.fillMaxSize()
+            Modifier.fillMaxSize().tvPage(scroll)
                 .drawWithContent {
                     drawContent()
                     val on = if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 200f).coerceAtMost(1f)
@@ -175,12 +169,7 @@ private fun HomeContent(entry: Entry, home: HomeData) {
             state = listState, contentPadding = PaddingValues(bottom = 48.dp)
         ) {
             if (item != null) item(key = "hero") {
-                Hero(entry, item, List(minOf(3, items.size - 1)) { items[(idx + 1 + it) % items.size] }, onPause = { paused = it }) { focused ->
-                    heroFocused = focused
-                    onHero[0] = focused
-                    // on revient d'une rangée : remonter tout en haut, d'un seul mouvement
-                    if (focused && listState.canScrollBackward) scope.launch { listState.animateScrollToItem(0) }
-                }
+                Hero(entry, item, List(minOf(3, items.size - 1)) { items[(idx + 1 + it) % items.size] }, onPause = { paused = it }) { heroFocused = it }
             }
             item(key = "news") { NewsRow(entry) }
             item(key = "resume") { ResumeRow(entry) }
@@ -192,14 +181,18 @@ private fun HomeContent(entry: Entry, home: HomeData) {
                         modifier = Modifier.padding(horizontal = 40.dp))
                     val rowState = rememberLazyListState()
                     val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { it.startsWith("x|") }
-                    LazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 40.dp, vertical = 20.dp)) {
+                    TvLazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 40.dp, vertical = 20.dp)) {
+                        item(key = "cal") {
+                            Chip("Calendrier des sorties", { nav.push(Screen.Calendar) }, focusRequester = row.at("x|cal", 0),
+                                onFocused = { entry.focusKey = "x|cal"; row.focused("x|cal") }, requestInitialFocus = entry.focusKey == "x|cal")
+                        }
                         itemsIndexed(home.extraLinks.take(6), key = { _, l -> "x|" + l.url }) { i, l ->
                             Chip(l.title, { nav.push(Screen.Browse(l.title, l.url)) }, onFocused = { entry.focusKey = "x|" + l.url; row.focused("x|" + l.url); Repository.prefetchPage(l.url) },
-                                focusRequester = row.at("x|" + l.url, i), requestInitialFocus = entry.focusKey == "x|" + l.url)
+                                focusRequester = row.at("x|" + l.url, i + 1), requestInitialFocus = entry.focusKey == "x|" + l.url)
                         }
                         item(key = "web") {
                             Chip("Site en mode web", { PlayerActivity.start(ctx, Prefs.baseUrl, null, PlayerActivity.MODE_WEB) },
-                                focusRequester = row.at("x|web", home.extraLinks.take(6).size), onFocused = { entry.focusKey = "x|web"; row.focused("x|web") }, requestInitialFocus = entry.focusKey == "x|web")
+                                focusRequester = row.at("x|web", home.extraLinks.take(6).size + 1), onFocused = { entry.focusKey = "x|web"; row.focused("x|web") }, requestInitialFocus = entry.focusKey == "x|web")
                         }
                     }
                 }
@@ -257,7 +250,7 @@ private fun Hero(entry: Entry, item: MediaItem, next: List<MediaItem>, onPause: 
         }
     }
     val toBar = if (bar == null) Modifier else Modifier.focusProperties { up = bar }
-    Row(Modifier.fillMaxWidth().height(404.dp).padding(start = 40.dp, end = 40.dp, top = top + 10.dp).onFocusChanged { onFocus(it.hasFocus) },
+    Row(Modifier.tvAnchor(com.tvstream.app.ui.components.LocalTvScroll.current) { y, _, _ -> y }.fillMaxWidth().height(404.dp).padding(start = 40.dp, end = 40.dp, top = top + 10.dp).onFocusChanged { onFocus(it.hasFocus) },
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             androidx.compose.animation.Crossfade(item to detail, animationSpec = androidx.compose.animation.core.tween(500), label = "heroText") { (it, d) ->
@@ -321,7 +314,7 @@ internal fun WatchListRow(entry: Entry) {
             color = TvColors.Text, modifier = Modifier.padding(horizontal = com.tvstream.app.ui.LocalDims.current.pad))
         val rowState = rememberLazyListState()
         val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { it.startsWith("l|") }
-        LazyRow(
+        TvLazyRow(
             modifier = row.modifier, state = rowState,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 16.dp else 12.dp),
@@ -370,7 +363,7 @@ internal fun SectionRow(entry: Entry, si: Int, section: Section, keyPrefix: Stri
         Spacer(Modifier.height(4.dp))
         val rowState = rememberLazyListState()
         val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { k -> k.startsWith("$keyPrefix$si|") }
-        LazyRow(
+        TvLazyRow(
             modifier = row.modifier, state = rowState,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 16.dp else 12.dp),
@@ -437,7 +430,7 @@ internal fun ResumeRow(entry: Entry) {
         }
         val rowState = rememberLazyListState()
         val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { k -> items.any { "r|${it.meta.pageUrl}" == k } }
-        LazyRow(
+        TvLazyRow(
             modifier = row.modifier, state = rowState,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = com.tvstream.app.ui.LocalDims.current.pad, vertical = if (com.tvstream.app.ui.LocalIsTv.current) 16.dp else 12.dp),

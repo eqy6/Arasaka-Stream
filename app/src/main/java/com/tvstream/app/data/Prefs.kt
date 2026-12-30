@@ -88,6 +88,11 @@ object Prefs {
         get() = sp.getBoolean("auto_next", true)
         set(v) = sp.edit().putBoolean("auto_next", v).apply()
 
+    /** Après plusieurs épisodes enchaînés tout seuls : « Tu regardes encore ? ». */
+    var askStill: Boolean
+        get() = sp.getBoolean("ask_still", true)
+        set(v) = sp.edit().putBoolean("ask_still", v).apply()
+
     /** Lecteurs : meilleure qualité forcée + image un peu plus nette (contraste / netteté). */
     var sharpen: Boolean
         get() = sp.getBoolean("sharpen", true)

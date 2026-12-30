@@ -24,8 +24,8 @@ android {
         applicationId = "com.tvstream.app"
         minSdk = 28          // Android 9 : box opérateurs + Google TV
         targetSdk = 34
-        versionCode = 26
-        versionName = "2.3.4"
+        versionCode = 27
+        versionName = "2.3.5"
         // dépôt GitHub (public) dont les releases servent aux mises à jour automatiques
         buildConfigField("String", "UPDATE_REPO", "\"eqy6/Arasaka-Stream\"")
         // jeton TMDB (affiches, images, distribution) : dans local.properties, vide si absent

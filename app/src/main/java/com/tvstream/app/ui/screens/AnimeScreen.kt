@@ -6,7 +6,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import com.tvstream.app.ui.components.tvPage
+import com.tvstream.app.ui.components.TvLazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -59,7 +60,10 @@ private fun AnimeContent(entry: Entry, home: HomeData) {
     val tv = com.tvstream.app.ui.LocalIsTv.current
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     com.tvstream.app.ui.components.TopGlow()
-    LazyColumn(Modifier.fillMaxSize(), state = com.tvstream.app.ui.components.rememberTvListState(),
+    val listState = com.tvstream.app.ui.components.rememberTvListState()
+    val scroll = com.tvstream.app.ui.components.rememberTvScroll(listState, cards = false)
+    com.tvstream.app.ui.components.TvScrollPage(scroll) {
+    LazyColumn(Modifier.fillMaxSize().tvPage(scroll), state = listState,
         contentPadding = PaddingValues(bottom = 48.dp + com.tvstream.app.ui.LocalDims.current.bottomInset)) {
         if (!tv) item(key = "head") {
             // téléphone : en-tête + raccourcis qui passent à la ligne
@@ -79,7 +83,7 @@ private fun AnimeContent(entry: Entry, home: HomeData) {
             val row = com.tvstream.app.ui.components.rememberRowEntry(rowState, entry.focusKey) { it.startsWith("a|") }
             Column(Modifier.padding(top = 28.dp)) {
                 com.tvstream.app.ui.components.PageHeader("Animés", modifier = Modifier.padding(horizontal = pad))
-                LazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 20.dp, horizontal = pad)) {
+                TvLazyRow(row.modifier, rowState, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 20.dp, horizontal = pad)) {
                     itemsIndexed(shortcuts) { i, (label, url) ->
                         val key = "a|sc|$i"
                         Chip(label, { nav.push(Screen.Browse(label, url)) }, onFocused = { entry.focusKey = key; row.focused(key); com.tvstream.app.data.Repository.prefetchPage(url) },
@@ -95,6 +99,7 @@ private fun AnimeContent(entry: Entry, home: HomeData) {
         itemsIndexed(home.sections, key = { i, s -> "asec$i|${s.title}" }) { si, section ->
             SectionRow(entry, si, section, keyPrefix = "a", mosaic = si % 2 == 0)
         }
+    }
     }
 }
 }

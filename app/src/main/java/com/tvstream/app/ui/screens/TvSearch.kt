@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import com.tvstream.app.ui.components.tvPage
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -126,8 +127,11 @@ internal fun TvSearch(
         Column(Modifier.weight(1f).padding(top = 8.dp)) {
             Text(status ?: if (found) "${results.size} résultats" else "À découvrir", style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold, color = TvColors.Text, maxLines = 2)
+            val gridState = rememberResultsState(results)
+            val scroll = com.tvstream.app.ui.components.rememberTvScroll(gridState, cards = true)
+            com.tvstream.app.ui.components.TvScrollPage(scroll) {
             LazyVerticalGrid(
-                GridCells.Fixed(4), Modifier.fillMaxSize(), rememberResultsState(results),
+                GridCells.Fixed(4), Modifier.fillMaxSize().tvPage(scroll), gridState,
                 contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 12.dp, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -143,6 +147,7 @@ internal fun TvSearch(
                     ArtTile(it, i % 6 == 0 || i % 6 == 5, { open(it) }, Modifier.fillMaxWidth().height(186.dp),
                         requestInitialFocus = entry.focusKey == key, onFocused = { entry.focusKey = key })
                 }
+            }
             }
         }
     }

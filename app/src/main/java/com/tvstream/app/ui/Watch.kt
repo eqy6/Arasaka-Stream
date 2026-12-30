@@ -52,6 +52,9 @@ suspend fun resumeProgress(
     return true
 }
 
+/** Compte à rebours de 10 s avant l'épisode suivant : il finit quelques secondes avant la fin (la position n'arrive que toutes les 3 s). */
+internal fun nextCountdownAt(duration: Double): Double = duration - 16
+
 /** À partir de quelle seconde proposer l'épisode suivant : début du générique s'il est connu, sinon 1 min 30 avant la fin. */
 internal fun nextOfferAt(duration: Double, credits: Double?): Double = credits ?: (duration - 90)
 

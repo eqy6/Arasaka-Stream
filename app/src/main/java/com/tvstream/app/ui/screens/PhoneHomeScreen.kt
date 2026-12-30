@@ -92,6 +92,7 @@ internal fun PhoneHomeContent(entry: Entry, home: HomeData) {
                 home.films?.let { add("Films" to { nav.push(Screen.Browse("Films", it.url)) }) }
                 home.series?.let { add("Séries" to { nav.push(Screen.Browse("Séries", it.url)) }) }
                 if (home.genres.isNotEmpty()) add("Genres" to { nav.push(Screen.Genres(home.genres)) })
+                add("Calendrier" to { nav.push(Screen.Calendar) })
                 home.extraLinks.take(3).forEach { l -> add(l.title to { nav.push(Screen.Browse(l.title, l.url)) }) }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = LocalDims.current.pad, vertical = 14.dp)) {

@@ -29,7 +29,10 @@ object Tmdb {
         val seasonPosters: Map<Int, String> = emptyMap(),
         val release: String? = null,        // sortie au cinéma en France, sinon première sortie (« 2026-12-25 »)
         val trailers: List<String> = emptyList(),      // bandes-annonces YouTube, la meilleure d'abord
+        val next: Airing? = null,           // série : prochain épisode annoncé
     )
+    /** Diffusion d'un épisode (« 2026-12-30 »). */
+    data class Airing(val season: Int, val episode: Int, val date: String, val name: String?)
 
     /** Stockage clé → valeur de l'appareil (SharedPreferences sur Android, fichier sur PC). */
     interface Store { fun get(key: String): String?; fun put(key: String, value: String) }
@@ -198,6 +201,7 @@ object Tmdb {
             } ?: emptyMap(),
             frenchRelease(o) ?: str("release_date"),
             trailers(o.optJSONObject("videos")?.optJSONArray("results") ?: JSONArray(), str("original_language")),
+            o.optJSONObject("next_episode_to_air")?.let { parseAirings(JSONArray().put(it), "").firstOrNull() },
         )
     }
 
@@ -276,6 +280,25 @@ object Tmdb {
                 }.getOrNull()
             }
         }?.also { seasons[key] = it } ?: emptyMap()
+    }
+
+    private val airs = ConcurrentHashMap<String, List<Airing>>()
+
+    /** Épisodes à venir d'une série, à partir de [from] : ceux de la saison en cours de diffusion (vide si rien n'est annoncé). */
+    suspend fun airings(info: Info, from: java.time.LocalDate): List<Airing> {
+        val next = info.next ?: return emptyList()
+        val key = "${info.id}/${next.season}/$from"
+        airs[key]?.let { return it }
+        val list = gate.withPermit {
+            withContext(Dispatchers.IO) { runCatching { parseAirings(get("/tv/${info.id}/season/${next.season}?language=fr-FR").optJSONArray("episodes") ?: JSONArray(), "$from") }.getOrNull() }
+        } ?: return listOf(next)
+        return list.ifEmpty { listOf(next) }.also { airs[key] = it }
+    }
+
+    internal fun parseAirings(arr: JSONArray, from: String): List<Airing> = (0 until arr.length()).map { arr.getJSONObject(it) }.mapNotNull { e ->
+        val date = e.optString("air_date").takeIf { it.length == 10 && it >= from } ?: return@mapNotNull null
+        Airing(e.optInt("season_number"), e.optInt("episode_number"), date,
+            e.optString("name").takeIf { it.isNotBlank() && it != "null" && !it.matches(Regex("(?i)([éÉe]pisode|第) ?\\d+.*")) })
     }
 
     /** Affiche d'un titre : celle de la saison si elle existe (chaque saison a la sienne), sinon celle du titre. */

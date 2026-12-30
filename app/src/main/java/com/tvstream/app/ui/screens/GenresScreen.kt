@@ -3,13 +3,13 @@ package com.tvstream.app.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import com.tvstream.app.ui.components.tvPage
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,9 +35,13 @@ fun GenresScreen(entry: Entry, screen: Screen.Genres) {
     val tv = com.tvstream.app.ui.LocalIsTv.current
     androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     com.tvstream.app.ui.components.TopGlow()
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val scroll = com.tvstream.app.ui.components.rememberTvScroll(gridState, cards = true)
+    com.tvstream.app.ui.components.TvScrollPage(scroll) {
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(if (com.tvstream.app.ui.LocalIsTv.current) 220.dp else if (com.tvstream.app.ui.LocalWide.current) 200.dp else 150.dp),
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().tvPage(scroll),
         contentPadding = com.tvstream.app.ui.LocalDims.current.let { d -> PaddingValues(start = d.pad, end = d.pad, top = if (tv) 32.dp else 8.dp, bottom = 32.dp + d.bottomInset) },
         horizontalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(if (tv) 20.dp else 12.dp),
@@ -56,6 +60,7 @@ fun GenresScreen(entry: Entry, screen: Screen.Genres) {
         }
     }
     }
+    }
 }
 
 /** « La liste de <nom> » en grille, avec un bouton pour passer aux films marqués comme vus. */
@@ -63,6 +68,7 @@ fun GenresScreen(entry: Entry, screen: Screen.Genres) {
 fun WatchListScreen(entry: Entry) {
     @Suppress("UNUSED_VARIABLE") val v = com.tvstream.app.data.Profiles.version
     val profiles = com.tvstream.app.data.Profiles
+    val nav = LocalNav.current
     @Suppress("UNCHECKED_CAST")
     val seenTab = entry.cache.getOrPut("seenTab") { mutableStateOf(false) } as MutableState<Boolean>
     val seen = seenTab.value
@@ -78,13 +84,14 @@ fun WatchListScreen(entry: Entry) {
         subtitle = if (items.isEmpty()) "Vide pour l'instant" else "${items.size} titre${if (items.size > 1) "s" else ""}",
         header = {
             Column {
-                Row(Modifier.padding(vertical = if (tv) 14.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                com.tvstream.app.ui.components.ButtonFlow(Modifier.padding(vertical = if (tv) 14.dp else 8.dp)) {
                     listOf("Ma liste" to false, "Films vus" to true).forEach { (label, isSeen) ->
                         val k = "tab|$isSeen"
                         Chip(label, { seenTab.value = isSeen }, selected = seen == isSeen,
                             requestInitialFocus = entry.focusKey == k || (items.isEmpty() && entry.focusKey == null && seen == isSeen),
                             onFocused = { entry.focusKey = k })
                     }
+                    Chip(if (tv) "Calendrier des sorties" else "Calendrier", { nav.push(Screen.Calendar) }, requestInitialFocus = entry.focusKey == "tab|cal", onFocused = { entry.focusKey = "tab|cal" })
                 }
                 if (items.isEmpty()) Text(
                     if (seen) "Les films que tu finis, ou que tu marques comme vus sur leur fiche, s'affichent ici."

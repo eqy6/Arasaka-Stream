@@ -18,4 +18,19 @@ class NextEpisodeTest {
         assertEquals(1290.5, nextOfferAt(1420.0, 1290.5), 0.01)
         assertEquals(1330.0, nextOfferAt(1420.0, null), 0.01)      // inconnu : 1 min 30 avant la fin
     }
+
+    @Test fun leCompteAReboursFinitAvantLaFin() {
+        val start = com.tvstream.app.ui.nextCountdownAt(1420.0)
+        // position reçue toutes les 3 s : départ au plus tard 3 s après, puis 10 s
+        assert(start + 3 + 10 < 1420.0)
+    }
+
+    @Test fun leDefilementPartDoucementEtSArretePile() {
+        var left = 700f; var speed = 0f; val moves = ArrayList<Float>()
+        repeat(120) { val (m, v) = com.tvstream.app.ui.components.springStep(left, speed, 1f / 60); left -= m; speed = v; moves += m }
+        assertEquals(0f, left, 0.5f)
+        assert(moves[0] < 20f) { "départ brusque : ${moves[0]}" }
+        assert(moves.max() < 80f) { "saut : ${moves.max()}" }
+        assert(moves.all { it >= -0.01f }) { "rebond" }
+    }
 }

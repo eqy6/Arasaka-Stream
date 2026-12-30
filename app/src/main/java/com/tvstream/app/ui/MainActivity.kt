@@ -176,6 +176,7 @@ private fun AppRoot() {
                         Screen.Profiles -> ProfilesScreen(entry)
                         Screen.Animes -> com.tvstream.app.ui.screens.AnimeScreen(entry)
                         Screen.WatchList -> com.tvstream.app.ui.screens.WatchListScreen(entry)
+                        Screen.Calendar -> com.tvstream.app.ui.screens.CalendarScreen(entry)
                         is Screen.EditProfile -> EditProfileScreen(s)
                         Screen.Discord -> com.tvstream.app.ui.screens.DiscordScreen()
                         Screen.Remote -> com.tvstream.app.ui.screens.RemoteScreen()

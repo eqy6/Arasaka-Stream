@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.tvstream.app.data.MediaItem
@@ -81,6 +83,9 @@ fun TvFocusable(
     if (initial) LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
     Box(
         modifier
+            // avant le zoom : la page ne bouge pas quand la carte grossit
+            .tvAnchor(LocalTvScroll.current?.takeIf { it.cards })
+            .tvAnchor(LocalTvRow.current)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             // TV : ombre noire presque invisible sur fond sombre, mais coûteuse à dessiner
             .then(if (focused && !com.tvstream.app.BuildConfig.IS_TV) Modifier.shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black) else Modifier)
@@ -171,7 +176,10 @@ fun PosterCard(
     }
     val poster = rememberPoster(item)
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Column(modifier.width(width)) {
+    // TV : même hauteur pour un titre sur une ou deux lignes, sinon les rangées du dessous bougeaient en allant à gauche ou à droite
+    val tall = if (com.tvstream.app.ui.LocalIsTv.current) with(androidx.compose.ui.platform.LocalDensity.current) {
+        Modifier.heightIn(min = width * 1.5f + 8.dp + 17.sp.toDp() * (titleLines + if (item.subtitle != null) 1 else 0)) } else Modifier
+    Column(modifier.width(width).then(tall)) {
         TvFocusable(onClick, Modifier.width(width).height(width * 1.5f), focusRequester = focusRequester,
             requestInitialFocus = requestInitialFocus, onFocused = { onFocused(); com.tvstream.app.ui.theme.Ambient.follow(ctx, poster) }) {
             AsyncImage(poster, item.title, contentScale = ContentScale.Crop,
@@ -388,13 +396,13 @@ fun Loading() = Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center)
 }
 
 @Composable
-fun ErrorView(message: String, actions: List<Pair<String, () -> Unit>>) {
+fun ErrorView(message: String, actions: List<Pair<String, () -> Unit>>, title: String = "Oups") {
     Column(
         Modifier.fillMaxSize().padding(48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Oups", style = MaterialTheme.typography.headlineLarge, color = TvColors.Text)
+        Text(title, style = MaterialTheme.typography.headlineLarge, color = TvColors.Text)
         Spacer(Modifier.height(12.dp))
         Text(message, style = MaterialTheme.typography.bodyLarge, color = TvColors.TextDim, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(0.7f))

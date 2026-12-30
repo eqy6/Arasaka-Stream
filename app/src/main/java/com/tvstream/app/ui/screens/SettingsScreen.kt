@@ -122,6 +122,7 @@ private fun Note(t: String) = Text(t, style = MaterialTheme.typography.bodyMediu
 @Composable
 private fun PlaybackSettings() {
     var autoNext by remember { mutableStateOf(Prefs.autoNext) }
+    var askStill by remember { mutableStateOf(Prefs.askStill) }
     var autoPlayer by remember { mutableStateOf(Prefs.autoPlayer) }
     var skipIntro by remember { mutableStateOf(Prefs.skipIntro) }
     var sharpen by remember { mutableStateOf(Prefs.sharpen) }
@@ -130,6 +131,7 @@ private fun PlaybackSettings() {
     var strict by remember { mutableStateOf(Prefs.strictPlayers) }
     var desktop by remember { mutableStateOf(Prefs.desktopUa) }
     SettingRow("Épisode suivant automatique", "Compte à rebours à la fin de chaque épisode.", on = autoNext) { autoNext = !autoNext; Prefs.autoNext = autoNext }
+    if (autoNext) SettingRow("« Tu regardes encore ? »", "Demandé après 4 épisodes d'affilée sans toucher à rien.", on = askStill) { askStill = !askStill; Prefs.askStill = askStill }
     SettingRow("Lecteur suivant automatique", "Si un lecteur ne marche pas, l'app essaie le suivant toute seule.", on = autoPlayer) { autoPlayer = !autoPlayer; Prefs.autoPlayer = autoPlayer }
     SettingRow("Bouton « Passer l'intro »", "Animés : souvent trouvé tout seul. Séries : passe l'intro une fois à la main, l'app propose de la retenir.", on = skipIntro) { skipIntro = !skipIntro; Prefs.skipIntro = skipIntro }
     SettingRow("Image plus nette", "Meilleure qualité forcée, contraste un peu renforcé.", on = sharpen) { sharpen = !sharpen; Prefs.sharpen = sharpen }

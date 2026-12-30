@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import com.tvstream.app.ui.components.tvPage
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
@@ -122,11 +123,13 @@ fun MediaGrid(
     val tv = com.tvstream.app.ui.LocalIsTv.current
     Box(Modifier.fillMaxSize()) {
     com.tvstream.app.ui.components.TopGlow()
+    val scroll = com.tvstream.app.ui.components.rememberTvScroll(gridState, cards = true)
+    com.tvstream.app.ui.components.TvScrollPage(scroll) {
     LazyVerticalGrid(
         // TV : 6 affiches par ligne, comme la grille de la PS4 ; téléphone : 3, comme la recherche ; tablette : selon la largeur
         columns = if (tv) GridCells.Fixed(6) else if (com.tvstream.app.ui.LocalWide.current) GridCells.Adaptive(150.dp) else GridCells.Fixed(3),
         state = gridState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().tvPage(scroll),
         contentPadding = com.tvstream.app.ui.LocalDims.current.let { d ->
             PaddingValues(start = d.pad, end = d.pad, top = if (tv) 24.dp else 8.dp, bottom = 48.dp + d.bottomInset)
         },
@@ -158,6 +161,7 @@ fun MediaGrid(
             if (tv) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { card(126.dp) }
             else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) { card(maxWidth) }
         }
+    }
     }
 }
 }

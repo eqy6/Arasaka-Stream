@@ -14,7 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
+import com.tvstream.app.ui.components.TvLazyRow
+import com.tvstream.app.ui.components.keepSides
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -34,7 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
+import com.tvstream.app.ui.components.tvAnchor
+import com.tvstream.app.ui.components.tvPage
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.focus.FocusRequester
@@ -354,7 +356,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 // beaucoup de saisons (sagas, films, OAV…) : leur propre rangée, ouverte sur celle qu'on regarde
                 val ownRow = d.seasons.size > 4
                 if (showLang || (d.seasons.isNotEmpty() && !ownRow)) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = rowPadding) {
+                    TvLazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = rowPadding) {
                         // VF toujours à gauche, VOSTFR ensuite
                         if (showLang) items(langOrder.size) { n ->
                             val i = langOrder[n]; val g = d.langs[i]
@@ -372,14 +374,14 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     val start = remember(d) {
                         entry.focusKey?.takeIf { it.startsWith("season|") }?.substringAfter('|')?.toIntOrNull() ?: d.seasons.indexOfFirst { it.url == d.url }
                     }.coerceIn(0, d.seasons.lastIndex)
-                    LazyRow(state = rememberLazyListState(start), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = rowPadding) {
+                    TvLazyRow(state = rememberLazyListState(start), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = rowPadding) {
                         items(d.seasons.size) { seasonChip(it) }
                     }
                 }
                 // ---- Épisodes : vignettes
                 if (lang != null && lang.episodes.isNotEmpty()) {
                     RowTitle("Épisodes", "${lang.episodes.size}")
-                    LazyRow(state = epRow, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
+                    TvLazyRow(state = epRow, horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
                         itemsIndexed(lang.episodes, key = { i, e -> "${lang.lang}|$i|${e.name}" }) { i, ep ->
                             val key = "ep|$i"
                             val current = prog != null && !prog.completed && prog.meta.episode == ep.name && prog.meta.lang == lang.lang
@@ -416,7 +418,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     if (!soon && !(d.langs.isNotEmpty() && episode == null)) Text("Aucun lecteur détecté automatiquement sur cette page.", color = TvColors.TextDim,
                         style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = pad, vertical = 8.dp))
                 } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
+                    TvLazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = rowPadding) {
                         itemsIndexed(players, key = { i, p -> "$i|${p.url ?: p.click?.selector}" }) { i, p ->
                             val key = "player|$i"
                             Chip(
@@ -433,7 +435,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     RowTitle("1080p · VF")
                     Text("Haute qualité, doublé en français. Si le titre n'est pas encore disponible, essaie un lecteur du site.",
                         color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = pad, end = pad, top = 4.dp))
-                    Row(Modifier.padding(rowPadding)) {
+                    Row((if (isTvUi) Modifier.keepSides() else Modifier).padding(rowPadding)) {
                         val key = "fluxora_vf"
                         Chip("▶  Lire en 1080p · VF", { play(players.size + 1, fluxoraVf) },
                             requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key })
@@ -444,7 +446,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                     RowTitle("4K · VOSTFR")
                     Text("Audio original. Choisis les sous-titres français dans le lecteur (icône sous-titres / ⚙ en bas à droite).",
                         color = TvColors.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = pad, end = pad, top = 4.dp))
-                    Row(Modifier.padding(rowPadding)) {
+                    Row((if (isTvUi) Modifier.keepSides() else Modifier).padding(rowPadding)) {
                         val key = "vidora"
                         Chip("▶  Lire en 4K · VOSTFR", { play(players.size, vidora) },
                             requestInitialFocus = wantsFocus(key), onFocused = { entry.focusKey = key })
@@ -454,7 +456,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                 // ---- Distribution
                 tm?.cast?.takeIf { it.isNotEmpty() && !isAnimePage }?.let { cast ->
                     RowTitle("Distribution")
-                    LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvLazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(if (isTvUi) minOf(cast.size, 9) else cast.size) { i -> CastItem(cast[i], 64.dp) }
                     }
                 }
@@ -470,7 +472,7 @@ private fun DetailContent(entry: Entry, d: Detail) {
                         }
                     }
                 }
-                LazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvLazyRow(contentPadding = rowPadding, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
                         Chip("Ouvrir la page en mode web", { PlayerActivity.start(ctx, d.url, Prefs.baseUrl, PlayerActivity.MODE_WEB, d.title) },
                             focusRequester = focusFor("web"), requestInitialFocus = wantsFocus("web"), onFocused = { entry.focusKey = "web" })
@@ -563,8 +565,9 @@ private fun DetailContent(entry: Entry, d: Detail) {
     Box(Modifier.fillMaxSize()) {
         val fade = { (scroll.value / (260f * density.density)).coerceIn(0f, 1f) }
         if (backImg != null) DetailBackdrop(backImg, tm?.backdrop != null, fade) else Box(Modifier.fillMaxSize().ambientBackground())
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides calm) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 40.dp)) {
+        val follow = com.tvstream.app.ui.components.rememberTvScroll(scroll, cards = true) { y, h, page -> calm.calculateScrollDistance(y, h, page) }
+        com.tvstream.app.ui.components.TvScrollPage(follow, rows = calm) {
+            Column(Modifier.fillMaxSize().tvPage(follow).verticalScroll(scroll).padding(bottom = 40.dp)) {
                 Row(Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 34.dp)) {
                     Column(Modifier.weight(1f).heightIn(min = 340.dp)) {
                         com.tvstream.app.ui.components.ArasakaWordmark(Modifier.height(20.dp).width(124.dp))
@@ -583,10 +586,9 @@ private fun DetailContent(entry: Entry, d: Detail) {
                                 modifier = Modifier.padding(top = 10.dp).widthIn(max = 500.dp))
                         }
                         // ▲ jusqu'ici : on revoit toujours le haut de la fiche en entier
-                        Box(Modifier.padding(top = 18.dp, bottom = 10.dp).onFocusChanged { 
-                            // après le petit défilement automatique du focus, qui annulerait celui-ci
-                            if (it.hasFocus) scope.launch { kotlinx.coroutines.delay(160); scroll.animateScrollTo(0) }
-                        }) { actions {} }
+                        Box(Modifier.padding(top = 18.dp, bottom = 10.dp).tvAnchor(follow) { _, _, _ -> -scroll.value.toFloat() }) {
+                            androidx.compose.runtime.CompositionLocalProvider(com.tvstream.app.ui.components.LocalTvScroll provides null) { actions {} }
+                        }
                     }
                     // pas d'image large : l'affiche entière à droite
                     if (tmDone && tm?.backdrop == null) DetailPoster(posterImg, d.title,
