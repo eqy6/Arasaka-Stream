@@ -46,23 +46,33 @@ jobs:
           xcrun simctl install "$id" build/Build/Products/Debug-iphonesimulator/Arasaka.app
           dossier=$(xcrun simctl get_app_container "$id" com.tvstream.app.ios data)
           cp Essai/*.json "$dossier/Documents/"
-          essai() {      # nom de la capture, attente, options de l'app
-            nom=$1; attente=$2; shift 2
-            xcrun simctl launch --terminate-running-process "$id" com.tvstream.app.ios "$@"
-            sleep "$attente"
-            xcrun simctl io "$id" screenshot "$nom.png"
-            cp "$dossier/Documents/essai.txt" "$nom.txt"
+          rate=0
+          essai() {      # nom de la capture, attente la plus longue, options de l'app
+            nom=$1; limite=$2; shift 2
+            texte="$dossier/Documents/essai.txt"
+            rm -f "$texte"
+            xcrun simctl launch --terminate-running-process "$id" com.tvstream.app.ios "$@" || true
+            for ((s = 0; s < limite; s += 3)); do
+              sleep 3
+              if grep -q "^fini" "$texte" 2>/dev/null; then break; fi
+            done
+            sleep 14
+            xcrun simctl io "$id" screenshot "$nom.png" || true
+            cp "$texte" "$nom.txt" 2>/dev/null || echo "RIEN" > "$nom.txt"
             echo "::notice::$nom : $(tr '\n' '|' < "$nom.txt")"
-            grep -q "bloqueur ok" "$nom.txt"
-            rm "$dossier/Documents/essai.txt"
+            grep -q "bloqueur ok" "$nom.txt" || rate=1
           }
-          essai accueil 40 -demo accueil
-          essai serie 25 -demo serie
-          essai serie-bas 25 -demo serie -bas 1
-          essai fiche 25 -demo fiche
-          essai jujutsu 30 -demo jujutsu
-          essai lecture1 38 -demo lecture
-          essai lecture 140 -demo lecture
+          essai accueil 90 -demo accueil
+          essai serie 90 -demo serie
+          essai serie-bas 90 -demo serie -bas 1
+          essai fiche 90 -demo fiche
+          essai jujutsu 90 -demo jujutsu
+          essai lecture1 45 -demo lecture
+          essai lecture 240 -demo lecture
+          for f in ~/Library/Logs/DiagnosticReports/Arasaka*; do
+            [ -e "$f" ] && cp "$f" "plantage-$(basename "$f").txt" && echo "::warning::plantage $(basename "$f")"
+          done
+          exit $rate
       - uses: actions/upload-artifact@v4
         if: always()
         with:
