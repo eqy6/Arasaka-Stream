@@ -35,9 +35,8 @@ jobs:
           name: Arasaka-iPhone
           path: ios/Arasaka.ipa
           if-no-files-found: error
-      # captures sur un iPhone simulé ; n'empêche pas de récupérer l'IPA
+      # l'IPA est déjà enregistré : un échec ici ne l'empêche pas, il prévient
       - name: Essai sur simulateur
-        continue-on-error: true
         run: |
           xcodebuild -project Arasaka.xcodeproj -scheme Arasaka -configuration Debug -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
@@ -48,6 +47,10 @@ jobs:
           xcrun simctl launch "$id" com.tvstream.app.ios -demo snowpiercer
           sleep 45
           xcrun simctl io "$id" screenshot recherche.png
+          dossier=$(xcrun simctl get_app_container "$id" com.tvstream.app.ios data)
+          cat "$dossier/Documents/essai.txt"
+          echo "::notice::$(tr '\n' '|' < "$dossier/Documents/essai.txt")"
+          grep -q "bloqueur ok" "$dossier/Documents/essai.txt"
           xcrun simctl terminate "$id" com.tvstream.app.ios
           xcrun simctl launch "$id" com.tvstream.app.ios -demo jujutsu
           sleep 30
