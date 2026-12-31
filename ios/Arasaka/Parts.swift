@@ -59,27 +59,60 @@ extension Shape {
     }
 }
 
+/// Coche : « Vu ».
+struct CheckShape: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: r.minX, y: r.midY)); p.addLine(to: CGPoint(x: r.minX + r.width * 0.36, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        }
+    }
+}
+
+struct StarShape: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in
+            for i in 0..<10 {
+                let a = Double(i) * .pi / 5 - .pi / 2, d = (i % 2 == 0 ? 0.5 : 0.21) * r.width
+                let point = CGPoint(x: r.midX + d * cos(a), y: r.midY + d * sin(a))
+                if i == 0 { p.move(to: point) } else { p.addLine(to: point) }
+            }
+            p.closeSubpath()
+        }
+    }
+}
+
 // MARK: - Éléments communs
+
+/// Place prise par la barre du bas, à laisser libre en fin de page.
+let barSpace: CGFloat = 84
 
 /// Affiche : les sites demandent leur propre adresse comme origine, ce que l'image standard d'iOS ne permet pas.
 struct Poster: View {
     let url: URL?
+    var corner: CGFloat = 12
     @State private var image: UIImage?
     private static let cache = NSCache<NSURL, UIImage>()
 
     var body: some View {
         Color.panel
             .overlay { if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) } }
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: corner))
             .task(id: url) {
-                guard let url else { return }
-                if let hit = Self.cache.object(forKey: url as NSURL) { image = hit; return }
-                var request = URLRequest(url: url)
-                request.setValue("\(url.scheme ?? "https")://\(url.host() ?? "")/", forHTTPHeaderField: "Referer")
-                guard let data = try? await URLSession.shared.data(for: request).0, let new = UIImage(data: data) else { return }
-                Self.cache.setObject(new, forKey: url as NSURL)
+                if let url, let hit = Self.cache.object(forKey: url as NSURL) { image = hit; return }
+                guard let new = await Self.load(url), !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.25)) { image = new }
             }
+    }
+
+    static func load(_ url: URL?) async -> UIImage? {
+        guard let url else { return nil }
+        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        var request = URLRequest(url: url)
+        request.setValue("\(url.scheme ?? "https")://\(url.host() ?? "")/", forHTTPHeaderField: "Referer")
+        guard let data = try? await URLSession.shared.data(for: request).0, let new = UIImage(data: data) else { return nil }
+        cache.setObject(new, forKey: url as NSURL)
+        return new
     }
 }
 
@@ -141,33 +174,5 @@ struct Bar: View {
                 Capsule().fill(Color.accent).frame(width: g.size.width * part)
             }
         }.frame(height: 4)
-    }
-}
-
-/// Bouton plein, couleur ivoire comme sur Android.
-struct MainButton: View {
-    let text: String, action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                PlayShape().fill(Color.ink).frame(width: 12, height: 14)
-                Text(text).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(Color.ink).padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 52).background(Color.ivory, in: Capsule())
-        }.buttonStyle(Press())
-    }
-}
-
-struct ListButton: View {
-    let item: Item
-    private var on: Bool { Library.shared.listed(item) }
-    var body: some View {
-        Button { withAnimation(.spring(duration: 0.35, bounce: 0.5)) { Library.shared.toggle(item) } } label: {
-            ZStack {
-                if on { MarkShape().fill(Color.accent) }
-                MarkShape().line(on ? .accent : .white)
-            }
-            .frame(width: 18, height: 21).scaleEffect(on ? 1.12 : 1).frame(width: 52, height: 52).background(Color.panel, in: Circle())
-        }.buttonStyle(Press()).accessibilityLabel(on ? "Retirer de ma liste" : "Ajouter à ma liste")
     }
 }

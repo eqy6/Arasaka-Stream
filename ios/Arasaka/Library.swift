@@ -34,9 +34,18 @@ final class Library {
     func last(_ item: Item) -> Seen? { history.first { $0.id == item.key } }
     func part(_ watch: Watch) -> Double { parts[watch.key] ?? 0 }
 
+    /// « Vu », posé à la main sur la fiche d'un film.
+    func seen(_ item: Item) -> Bool { parts[item.key] == 1 }
+    func toggleSeen(_ item: Item) {
+        parts[item.key] = seen(item) ? nil : 1
+        UserDefaults.standard.set(parts, forKey: "avancement")
+        if seen(item) { history.removeAll { $0.id == item.key }; Self.save(history, "reprises") }
+    }
+
     func progress(_ watch: Watch, _ position: Double, _ duration: Double) {
         guard duration > 60 else { return }
         parts[watch.key] = min(1, position / duration)
+        if watch.episode == "Film", position / duration >= 0.95 { parts[watch.item.key] = 1 }
         UserDefaults.standard.set(parts, forKey: "avancement")
         history.removeAll { $0.id == watch.item.key }
         // fini, et rien après : plus rien à reprendre

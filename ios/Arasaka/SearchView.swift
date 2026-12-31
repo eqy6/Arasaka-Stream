@@ -20,7 +20,7 @@ struct SearchView: View {
                 else if results.items.isEmpty { Notice(text: "Rien trouvé pour « \(searched) ».") }
                 if !loading, let warning = results.warning { Notice(text: warning) }
                 PosterGrid(items: results.items)
-            }.padding(16)
+            }.padding(16).padding(.bottom, barSpace)
         }
         .scrollDismissesKeyboard(.immediately)
         .toolbar(.hidden, for: .navigationBar)

@@ -14,6 +14,16 @@ enum AdBlock {
         "videojs.com", "plyr.io", "fluidplayer.com", "clappr.io", "flowplayer.com", "flowplayer.org", "hlsjs.video-dev.org",
         // fichiers de Vidmoly et de Dood, rangés sur un autre domaine que le lecteur
         "staticmoly.me", "doodcdn.io", "doodcdn.co",
+        // Swish y range les morceaux du film
+        "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com",
+    ]
+    /// Mots d'une adresse de vidéo : certains lecteurs déguisent leurs fichiers en scripts, sur un autre domaine.
+    private static let media = ["hls", "dash", "manifest", "playlist", "segment", "stream", "video", "media", "master", "subtitle", "caption"]
+    /// Fins d'adresse des régies à domaines jetables.
+    private static let junk = [
+        "cyou", "top", "xyz", "click", "icu", "buzz", "sbs", "cfd", "lol", "quest", "monster", "bond", "rest", "pics", "autos",
+        "boats", "homes", "yachts", "skin", "hair", "makeup", "beauty", "cam", "mom", "pro", "life", "fun", "space", "website",
+        "site", "online", "store", "shop",
     ]
     private static let patterns = [
         "popunder", "popads", "/pop\\.js", "/ads/", "/adserver", "adsbygoogle", "/afu\\.php", "/vast", "prebid",
@@ -28,10 +38,18 @@ enum AdBlock {
         ["trigger": more.merging(["url-filter": filter]) { a, _ in a }, "action": ["type": action]]
     }
 
+    private static let hosts = resource("adblock_hosts", "txt").split(whereSeparator: \.isNewline)
+        .map { $0.split(separator: "#", omittingEmptySubsequences: false)[0].trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+
+    /// Script posé dans les pages, avec les mêmes listes : il cache aux lecteurs qu'une pub a été refusée.
+    static func pageScript() throws -> String {
+        func list(_ names: [String]) throws -> String { String(decoding: try JSONEncoder().encode(names), as: UTF8.self) }
+        return resource("player", "js").replacingOccurrences(of: "/*PUBS*/[]", with: try list(hosts))
+            .replacingOccurrences(of: "/*UTILES*/[]", with: try list(libraries))
+    }
+
     static func json() throws -> String {
-        let hosts = resource("adblock_hosts", "txt").split(whereSeparator: \.isNewline)
-            .map { $0.split(separator: "#", omittingEmptySubsequences: false)[0].trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
         // l'ordre compte : une exception annule seulement les règles écrites avant elle
         var rules = [rule("^https?://", "block", ["resource-type": ["script", "fetch", "websocket", "ping"],
                                           "load-type": ["third-party"], "load-context": ["top-frame"]])]
@@ -53,9 +71,12 @@ enum AdBlock {
 
     /// Dans les lecteurs : seuls passent leurs propres scripts et les bibliothèques connues.
     /// Les pubs y viennent de domaines jetables, impossibles à lister.
-    static func strict(for players: Set<String>) async throws -> WKContentRuleList {
+    /// `light` (à la demande de la personne) : seulement ceux des domaines jetables et des étiquettes de pub sont refusés.
+    static func strict(for players: Set<String>, light: Bool = false) async throws -> WKContentRuleList {
         // http(s) seulement : les scripts que le lecteur fabrique lui-même (blob:) restent permis
-        var rules = [rule("^https?://", "block", ["resource-type": ["script"], "load-type": ["third-party"], "load-context": ["child-frame"]])]
+        let script: [String: Any] = ["resource-type": ["script"], "load-type": ["third-party"], "load-context": ["child-frame"]]
+        var rules = light ? junk.map { rule("^https?://[^/:]+\\.\($0)[/:]", "block", script) } : [rule("^https?://", "block", script)]
+        if !light { rules += media.map { rule("^https?://[^/]+[^?]*/\($0)", "ignore-previous-rules") } }
         rules += libraries.map { rule(host($0), "ignore-previous-rules") }
         rules.append(rule("^https?://www\\.google\\.com/recaptcha/", "ignore-previous-rules"))
         for name in players.sorted() {

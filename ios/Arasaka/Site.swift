@@ -29,12 +29,15 @@ struct Player: Codable, Hashable {
 struct Episode: Codable, Hashable { let name: String, players: [Player] }
 struct LangGroup: Decodable, Hashable { let lang: String, episodes: [Episode] }
 struct Season: Decodable, Hashable { let title: String, url: URL }
+struct Fact: Decodable, Hashable { let label: String, value: String }
 
 struct Detail: Decodable {
     let url: URL
     var title: String
     let poster: URL?
-    let facts: [String], genres: [String]
+    let facts: [String], genres: [String], year: String?
+    /// Qualité et version, puis « Plus d'infos ».
+    let tags: [String], infos: [Fact]
     let synopsis: String?
     var langs: [LangGroup]
     let seasons: [Season]
@@ -80,8 +83,8 @@ final class Site {
 
     // MARK: réseau
 
-    private func get(_ url: URL, referer: URL? = nil) async throws -> (URL, String) {
-        var request = URLRequest(url: url, timeoutInterval: 20)
+    private func get(_ url: URL, referer: URL? = nil, limit: TimeInterval = 20) async throws -> (URL, String) {
+        var request = URLRequest(url: url, timeoutInterval: limit)
         request.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
         request.setValue("fr-FR,fr;q=0.9", forHTTPHeaderField: "Accept-Language")
         if let referer { request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer") }
@@ -220,16 +223,46 @@ final class Site {
         async let a = Result<[Item], Error>.from { try await self.films(query) }
         async let b = Result<[Item], Error>.from { try await self.animes(query) }
         switch (await a, await b) {
-        case let (.success(x), .success(y)): return Results(items: x + y)
+        case let (.success(x), .success(y)):
+            let films = await withoutAnimes(x, y, query)
+            // c'était un animé qu'on cherchait : ses fiches passent devant
+            return Results(items: films.count < x.count ? y + films : films + y)
         case let (.success(x), .failure(e)): return Results(items: x, warning: "Animés indisponibles : \(e.localizedDescription)")
         case let (.failure(e), .success(y)): return Results(items: y, warning: "Films et séries indisponibles : \(e.localizedDescription)")
         case let (.failure(e), .failure): throw e
         }
     }
 
+    /// Fiches du site de films déjà lues : animé ou non.
+    private var verdicts: [URL: Bool] = [:]
+
+    /// Un animé trouvé sur Anime-Sama n'est montré que là-bas. Seules les fiches au titre voisin sont vérifiées
+    /// (origine et genre) : « One Piece » avec de vrais acteurs reste donc affiché.
+    private func withoutAnimes(_ films: [Item], _ animes: [Item], _ query: String) async -> [Item] {
+        let q = plain(query), names = animes.map { plain($0.title) }
+        let doubts = films.filter { film in
+            let t = plain(film.title)
+            return verdicts[film.url] == nil && names.contains { $0.contains(t) || t.contains($0) || ($0.contains(q) && t.contains(q)) }
+        }
+        let referer = filmBase
+        await withTaskGroup(of: (URL, Bool?).self) { group in
+            for film in doubts.prefix(24) {
+                group.addTask { @MainActor in
+                    guard let (url, html) = try? await self.get(film.url, referer: referer, limit: 6) else { return (film.url, nil) }
+                    return (film.url, try? await self.parse("filmIsAnime", html, url))
+                }
+            }
+            for await (url, anime) in group { if let anime { verdicts[url] = anime } }
+        }
+        return films.filter { verdicts[$0.url] != true }
+    }
+
     // MARK: fiche
 
     func detail(_ item: Item) async throws -> Detail {
+        #if DEBUG
+        if let data = Demo.fixture("fiche") { return try JSONDecoder().decode(Detail.self, from: data) }
+        #endif
         if item.anime { return try await animeDetail(item.url) }
         let (url, html) = try await get(await current(item.url), referer: try await base())
         return try await parse("filmDetail", html, url)
@@ -259,6 +292,8 @@ final class Site {
             }
             if !episodes.isEmpty { detail.langs.append(LangGroup(lang: code.uppercased(), episodes: episodes)) }
         }
+        // VF toujours à gauche
+        detail.langs = detail.langs.filter { $0.lang.hasPrefix("VF") } + detail.langs.filter { !$0.lang.hasPrefix("VF") }
         detail.title += " - " + season.title
         return detail
     }

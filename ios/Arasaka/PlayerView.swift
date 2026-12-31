@@ -9,6 +9,8 @@ struct Watch: Identifiable, Codable {
     let poster: URL?
     /// Épisodes suivants dans la même langue.
     var after: [Episode]
+    /// Tous les lecteurs de cet épisode.
+    var players: [Player]?
     var start: Double = 0
 
     var key: String { [item.key, player.list == nil ? "" : player.page.path(), lang, episode].joined(separator: "|") }
@@ -18,7 +20,16 @@ struct Watch: Identifiable, Codable {
         guard let e = after.first else { return nil }
         let host = player.name.split(separator: "·").last
         guard let p = e.players.first(where: { $0.name.split(separator: "·").last == host }) ?? e.players.first else { return nil }
-        return Watch(item: item, title: title, lang: lang, episode: e.name, player: p, poster: poster, after: Array(after.dropFirst()))
+        return Watch(item: item, title: title, lang: lang, episode: e.name, player: p, poster: poster, after: Array(after.dropFirst()), players: e.players)
+    }
+
+    /// Même épisode avec le lecteur d'après.
+    var other: Watch? {
+        guard let players, players.count > 1, let i = players.firstIndex(where: { $0.name == player.name }) else { return nil }
+        var new = self
+        new.id = UUID()
+        new.player = players[(i + 1) % players.count].at(player.page)
+        return new
     }
 }
 
@@ -48,6 +59,7 @@ struct PlayerView: View {
     @State private var showBar = true
     @State private var stuck = false
     @State private var retries = 0
+    @State private var playing = false
 
     enum Step { case prepare, touch, page, video }
 
@@ -81,8 +93,10 @@ struct PlayerView: View {
             }.accessibilityLabel("Fermer le lecteur")
             if step == .video || step == .page { Text(hint).font(.subheadline.weight(.semibold)).lineLimit(2).contentTransition(.opacity) }
             Spacer(minLength: 0)
-            if stuck { Button { stuck = false; hint = "Nouvel essai…"; retries += 1 } label: { Chip(text: "Relancer", on: true) }.buttonStyle(Press()) }
-            if step == .video, let next = watch.next { Button { go(next) } label: { Chip(text: "Suivant", on: false) }.buttonStyle(Press()) }
+            if stuck {
+                Button { again() } label: { Chip(text: retries == 0 ? "Relancer" : "Bloquer moins", on: true) }.buttonStyle(Press())
+                if let other = watch.other { Button { go(other) } label: { Chip(text: "Autre lecteur", on: false) }.buttonStyle(Press()) }
+            } else if step == .video, let next = watch.next { Button { go(next) } label: { Chip(text: "Suivant", on: false) }.buttonStyle(Press()) }
         }
         .padding(.horizontal, 12).frame(height: 60)
         .background(step == .video ? Color.black.opacity(0.6) : .clear)
@@ -99,30 +113,45 @@ struct PlayerView: View {
         Task { try? await Task.sleep(for: .seconds(4)); if step == .video, !stuck { showBar = false } }
     }
 
+    /// Premier essai : le même lecteur, rechargé. Ensuite seulement, et parce que la personne le demande : moins de blocage.
+    private func again() {
+        retries += 1
+        stuck = false; hint = retries == 1 ? "Nouvel essai…" : "Nouvel essai, des pubs peuvent passer…"
+        waitForVideo()
+    }
+
+    /// Toujours rien après 15 s : proposer autre chose.
+    private func waitForVideo() {
+        let id = watch.id, turn = retries
+        Task {
+            try? await Task.sleep(for: .seconds(15))
+            if watch.id == id, turn == retries, step == .video, !playing { stuck = true; showBar = true; hint = "La vidéo ne part pas ?" }
+        }
+    }
+
     private func go(_ next: Watch) {
+        playing = false
         step = .prepare; hint = "Préparation…"; stuck = false; showBar = true; retries = 0
         watch = next
     }
 
     private func event(_ type: String, _ value: String) {
+        #if DEBUG
+        if type != "progress" { Demo.log("lecteur \(watch.player.name) : \(type) \(value)") }
+        #endif
         switch type {
         case "touch": step = .touch; hint = value
         case "wait": step = .prepare; hint = "Le lecteur se charge…"
         case "theater":
             step = .video; hint = "La vidéo arrive. Touche lecture si elle ne part pas seule."
-            let id = watch.id
-            Task {
-                try? await Task.sleep(for: .seconds(15))
-                if watch.id == id, step == .video, hint.hasPrefix("La vidéo arrive") { stuck = true; showBar = true; hint = "La vidéo ne part pas ?" }
-            }
-        case "playing": step = .video; stuck = false; hint = "\(watch.title) · \(watch.episode)"; hideSoon()
+            waitForVideo()
+        case "playing": playing = true; step = .video; stuck = false; hint = "\(watch.title) · \(watch.episode)"; hideSoon()
         case "progress":
             let n = value.split(separator: "/").compactMap { Double($0) }
             if n.count == 2 { Library.shared.progress(watch, n[0], n[1]) }
         case "ended": if let next = watch.next { go(next) }
-        case "retry": hint = "Ce lecteur n'aime pas le bloqueur : nouvel essai, plus léger…"; showBar = true
-        case "dead": showBar = true; hint = "Vidéo supprimée chez cet hébergeur : ferme et essaie un autre lecteur."
-        case "failed": showBar = true; hint = "Ce lecteur ne répond pas : ferme et essaie un autre lecteur."
+        case "dead": showBar = true; stuck = watch.other != nil; hint = "Vidéo supprimée chez cet hébergeur."
+        case "refused": if !playing { showBar = true; stuck = true; hint = "Ce lecteur refuse de démarrer." }
         case "point": step = .page; hint = "Touche le bouton entouré : \(value)"
         case "lost": step = .page; hint = "Choisis le lecteur dans la page."
         case "error": hint = value
@@ -174,7 +203,7 @@ private struct PlayerWeb: UIViewRepresentable {
         config.preferences.isElementFullscreenEnabled = true
         config.userContentController.add(rules)
         config.userContentController.addUserScript(
-            WKUserScript(source: resource("player", "js"), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            WKUserScript(source: (try? AdBlock.pageScript()) ?? resource("player", "js"), injectionTime: .atDocumentStart, forMainFrameOnly: false))
         config.userContentController.add(context.coordinator, name: "arasaka")
         let web = WKWebView(frame: .zero, configuration: config)
         web.isOpaque = false
@@ -190,7 +219,8 @@ private struct PlayerWeb: UIViewRepresentable {
         let coordinator = context.coordinator
         guard retries > coordinator.asked else { return }
         coordinator.asked = retries
-        Task { coordinator.relax(web) }        // après la mise à jour de l'écran
+        let light = retries > 1
+        Task { await coordinator.reload(web, light: light) }        // après la mise à jour de l'écran
     }
 
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
@@ -201,45 +231,25 @@ private struct PlayerWeb: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let watch: Watch, onEvent: (String, String) -> Void
-        private var players: Set<String> = [], strict: WKContentRuleList?
-        private var host = "", sawVideo = false, relaxed = false
+        /// Domaines des lecteurs ouverts, et ceux que la liste en place connaît déjà.
+        private var players: Set<String> = [], known: Set<String> = []
+        private var strict: WKContentRuleList?, light = false, queue: Task<Void, Never>?
         var asked = 0
-        /// Lecteurs qui ne marchent pas avec le blocage renforcé (retenus sur l'iPhone).
-        private static var fragile: [String] {
-            get { UserDefaults.standard.stringArray(forKey: "lecteursFragiles") ?? [] }
-            set { UserDefaults.standard.set(newValue, forKey: "lecteursFragiles") }
-        }
 
         init(_ watch: Watch, _ onEvent: @escaping (String, String) -> Void) { self.watch = watch; self.onEvent = onEvent }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: String], let type = body["type"] else { return }
-            let value = body["value"] ?? "", web = message.webView
-            switch type {
-            case "wait": sawVideo = false
-            case "video": sawVideo = true
-            case "theater":
-                host = URL(string: value)?.host() ?? ""
-                Task { [weak self, weak web] in
-                    try? await Task.sleep(for: .seconds(12))
-                    if let self, let web, !self.sawVideo, !self.relaxed { self.relax(web) }
-                }
-            case "refused": if let web, !relaxed { relax(web); return } else { return onEvent("failed", value) }
-            case "playing": if relaxed, !host.isEmpty, !Self.fragile.contains(host) { Self.fragile.append(host) }
-            default: break
-            }
-            onEvent(type, value)
+            onEvent(type, body["value"] ?? "")
         }
 
-        /// Recharge le lecteur avec la liste de pubs habituelle seulement : ses scripts inconnus sont alors permis.
-        func relax(_ web: WKWebView) {
-            relaxed = true
-            if let strict { web.configuration.userContentController.remove(strict) }
-            strict = nil
-            onEvent("retry", "")
-            web.evaluateJavaScript("window.__arasakaRetry && window.__arasakaRetry()", completionHandler: nil)
+        /// Recharge le lecteur. `light` : seulement si la personne l'a demandé.
+        func reload(_ web: WKWebView, light: Bool) async {
+            self.light = light
+            known = []
+            await protect(web)
+            try? await web.evaluateJavaScript("window.__arasakaRetry && window.__arasakaRetry(); true")
         }
-
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
             guard var data = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(watch.player)) as? [String: Any] else { return }
             data["episodeName"] = watch.episode
@@ -260,31 +270,29 @@ private struct PlayerWeb: UIViewRepresentable {
             guard let url = action.request.url, let frame = action.targetFrame else { return .cancel }
             guard ["http", "https", "about", "blob", "data"].contains(url.scheme ?? "") else { return .cancel }
             let allowed = !frame.isMainFrame || url.scheme == "about" || sameSite(url.host(), watch.player.page.host())
-            if !frame.isMainFrame, let host = url.host() { await trust(host, web, direct: action.sourceFrame.isMainFrame) }
+            if !frame.isMainFrame, let host = url.host() { players.insert(host.split(separator: ".").suffix(2).joined(separator: ".")); await protect(web) }
             return allowed ? .allow : .cancel
         }
 
-        /// Avant qu'un lecteur se charge : n'y autoriser que ses propres scripts.
-        private func trust(_ host: String, _ web: WKWebView, direct: Bool) async {
-            let controller = web.configuration.userContentController
-            if direct, Self.fragile.contains(host) {
-                relaxed = true
-                if let strict { controller.remove(strict) }
-                strict = nil
-                return
+        /// Avant qu'un lecteur se charge : n'y autoriser que ses propres scripts. Un à la fois : si deux cadres arrivent
+        /// ensemble, chacun attend une liste qui le connaît, sinon ses propres scripts seraient refusés.
+        private func protect(_ web: WKWebView) async {
+            let before = queue
+            let work = Task {
+                await before?.value
+                guard !players.isSubset(of: known) else { return }
+                let now = players
+                do {
+                    let list = try await AdBlock.strict(for: now, light: light)
+                    let controller = web.configuration.userContentController
+                    if let strict { controller.remove(strict) }
+                    controller.add(list)
+                    strict = list; known = now
+                } catch { onEvent("error", "Bloqueur du lecteur indisponible.") }
             }
-            if direct, !players.contains(host), relaxed { relaxed = false }     // un autre lecteur : blocage renforcé de nouveau
-            guard !relaxed, players.insert(host).inserted || strict == nil else { return }
-            let now = players
-            do {
-                let list = try await AdBlock.strict(for: now)
-                guard now == players, !relaxed else { return }        // un autre lecteur est arrivé entre-temps : sa liste contient celui-ci
-                if let strict { controller.remove(strict) }
-                controller.add(list)
-                strict = list
-            } catch { onEvent("error", "Bloqueur du lecteur indisponible.") }
+            queue = work
+            await work.value
         }
-
         func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
     }

@@ -13,7 +13,7 @@ struct HomeView: View {
                 if let home { content(home) }
                 else if let error { failed(error) }
                 else { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 160) }
-            }.padding(.vertical, 12)
+            }.padding(.top, 12).padding(.bottom, barSpace)
         }
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await load(fresh: true) }
@@ -144,7 +144,7 @@ struct GenresView: View {
                             .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading).background(Color.panel, in: RoundedRectangle(cornerRadius: 16))
                     }.buttonStyle(Press())
                 }
-            }.padding(16)
+            }.padding(16).padding(.bottom, barSpace)
         }
         .background(Color.ground).navigationTitle("Genres")
     }
@@ -167,7 +167,7 @@ struct BrowseView: View {
                     Notice(text: error)
                     Button { Task { await more() } } label: { Chip(text: "Réessayer", on: true) }.buttonStyle(Press())
                 }
-            }.padding(16)
+            }.padding(16).padding(.bottom, barSpace)
         }
         .background(Color.ground).navigationTitle(browse.title).navigationBarTitleDisplayMode(.inline)
         .task { if items.isEmpty { next = browse.url; await more() } }
@@ -191,9 +191,9 @@ struct ListView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Ma liste").font(.largeTitle.weight(.heavy))
-                if Library.shared.list.isEmpty { Notice(text: "Touche le marque-page sur une fiche pour la retrouver ici.").padding(.top, 80) }
+                if Library.shared.list.isEmpty { Notice(text: "Touche « Ma liste » sur une fiche pour la retrouver ici.").padding(.top, 80) }
                 PosterGrid(items: Library.shared.list)
-            }.padding(16)
+            }.padding(16).padding(.bottom, barSpace)
         }.toolbar(.hidden, for: .navigationBar)
     }
 }

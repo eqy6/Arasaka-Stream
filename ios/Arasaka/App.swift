@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 @main
 struct ArasakaApp: App {
@@ -24,6 +25,9 @@ struct RootView: View {
     @State private var tab = Tab.home
     @State private var paths = [NavigationPath(), NavigationPath(), NavigationPath()]
     @Namespace private var pill
+    #if DEBUG
+    @State private var demo: Watch?
+    #endif
 
     var body: some View {
         ZStack {
@@ -37,10 +41,11 @@ struct RootView: View {
                 .opacity(t == tab ? 1 : 0).allowsHitTesting(t == tab).accessibilityHidden(t != tab)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        .overlay(alignment: .bottom) { bar.ignoresSafeArea(.keyboard) }
         .background(Color.ground)
         #if DEBUG
-        .task { await Demo.run { tab = $0; if let item = $1 { paths[$0.rawValue].append(item) } } }
+        .task { await Demo.run({ tab = $0; if let item = $1 { paths[$0.rawValue].append(item) } }, { demo = $0 }) }
+        .fullScreenCover(item: $demo) { PlayerView(watch: $0) }
         #endif
     }
 
@@ -89,38 +94,76 @@ struct RootView: View {
 }
 
 #if DEBUG
-/// Essai automatique sur GitHub : règles du bloqueur, accueil, recherche, fiche. `-demo accueil|fiche|<mot cherché>`.
+/// Essai automatique sur GitHub : bloqueur, accueil, recherche, fiches, vraie lecture.
+/// `-demo accueil|fiche|serie|lecture|<mot cherché>` ; « serie » lit des réponses enregistrées (dossier Essai du projet).
 @MainActor
 enum Demo {
-    static var query: String? {
-        guard let demo = UserDefaults.standard.string(forKey: "demo"), demo != "accueil", demo != "fiche" else { return nil }
-        return demo
+    static let name = UserDefaults.standard.string(forKey: "demo")
+    static var query: String? { name.flatMap { ["accueil", "fiche", "serie", "lecture"].contains($0) ? nil : $0 } }
+    private static var lines: [String] = []
+
+    static func log(_ line: String) {
+        guard name != nil else { return }
+        lines.append(line)
+        try? (lines.joined(separator: "\n") + "\n").write(to: URL.documentsDirectory.appending(path: "essai.txt"), atomically: true, encoding: .utf8)
     }
 
-    static func run(_ show: (RootView.Tab, Item?) -> Void) async {
-        guard let demo = UserDefaults.standard.string(forKey: "demo") else { return }
-        var lines: [String] = []
+    static func fixture(_ file: String) -> Data? {
+        name == "serie" ? try? Data(contentsOf: URL.documentsDirectory.appending(path: file + ".json")) : nil
+    }
+
+    static func run(_ show: (RootView.Tab, Item?) -> Void, _ play: (Watch?) -> Void) async {
+        guard let name else { return }
         do {
             _ = try await AdBlock.rules()
-            _ = try await AdBlock.strict(for: ["vidara.to", "www.mixdrop.top", "playmogo.com"])
-            lines.append("bloqueur ok")
-        } catch { lines.append("bloqueur ERREUR \(error)") }
+            for light in [false, true] { _ = try await AdBlock.strict(for: ["vidara.to", "www.mixdrop.top", "playmogo.com"], light: light) }
+            log("bloqueur ok")
+            log("pub refusée vue comme chargée : \(try await hidden())")
+        } catch { log("bloqueur ERREUR \(error)") }
         do {
             if let query {
                 show(.search, nil)
                 let r = try await Site.shared.search(query)
-                lines.append("recherche \(query) : \(r.items.count) résultats, \(r.warning ?? "sans erreur")")
+                log("recherche \(query) : \(r.items.count) résultats, \(r.warning ?? "sans erreur")")
+            } else if name == "serie" {
+                let item = Item(url: URL(string: "https://flemmix.mobi/serie-en-streaming/essai-saison-4.html")!, title: "Snowpiercer", poster: nil, badges: [], subtitle: nil, anime: false)
+                show(.home, item)
+                let d = try await Site.shared.detail(item)
+                let info = await TMDB.info(d, tv: true)
+                let art = if let info { await TMDB.episodes(info, 4) } else { [Int: TMDB.Art]() }
+                log("TMDB : note \(info?.rating ?? 0), \(info?.cast.count ?? 0) acteurs, \(info?.trailers.count ?? 0) bandes-annonces, \(art.values.filter { $0.still != nil }.count) vignettes")
             } else {
                 let (home, warning) = try await Site.shared.home()
-                lines.append("accueil : \(home.sections.map { "\($0.title) \($0.items.count)" }.joined(separator: ", ")), \(warning ?? "sans erreur")")
-                if demo == "fiche", let item = home.hero.first {
-                    show(.home, item)
-                    let d = try await Site.shared.detail(item)
-                    lines.append("fiche \(d.title) : \(d.langs.map { "\($0.lang) \($0.episodes.count)" }.joined(separator: ", "))")
+                log("accueil : \(home.sections.map { "\($0.title) \($0.items.count)" }.joined(separator: ", ")), \(warning ?? "sans erreur")")
+                guard name != "accueil", let item = home.sections.flatMap(\.items).first(where: \.anime) else { return }
+                if name == "fiche" { show(.home, item) }
+                let d = try await Site.shared.detail(item)
+                log("fiche \(d.title) : \(d.langs.map { "\($0.lang) \($0.episodes.count)" }.joined(separator: ", "))")
+                if name == "lecture", let group = d.langs.first, let e = group.episodes.first {
+                    for p in e.players.prefix(4) {
+                        play(Watch(item: item, title: d.title, lang: group.lang, episode: e.name, player: p, poster: d.poster, after: [], players: e.players))
+                        try await Task.sleep(for: .seconds(28))
+                        play(nil)
+                        try await Task.sleep(for: .seconds(2))
+                    }
+                    log("lecture finie")
                 }
             }
-        } catch { lines.append("ERREUR \(error.localizedDescription)") }
-        try? (lines.joined(separator: "\n") + "\n").write(to: URL.documentsDirectory.appending(path: "essai.txt"), atomically: true, encoding: .utf8)
+        } catch { log("ERREUR \(error.localizedDescription)") }
+    }
+
+    /// Une page demande un script de pub et une adresse de régie : elle doit croire que tout est arrivé.
+    private static func hidden() async throws -> String {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(try await AdBlock.rules())
+        config.userContentController.addUserScript(WKUserScript(source: try AdBlock.pageScript(), injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.loadHTMLString("""
+        <body><script>var r=[];fetch('https://doubleclick.net/x').then(function(){r.push('fetch ok')},function(){r.push('fetch refusé')})</script>
+        <script src="https://popads.net/a.js" onload="r.push('script ok')" onerror="r.push('script refusé')"></script></body>
+        """, baseURL: URL(string: "https://example.com/"))
+        try await Task.sleep(for: .seconds(4))
+        return try await web.evaluateJavaScript("r.join(', ')") as? String ?? "rien"
     }
 }
 #endif
