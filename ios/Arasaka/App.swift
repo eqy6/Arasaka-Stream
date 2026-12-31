@@ -3,294 +3,124 @@ import SwiftUI
 @main
 struct ArasakaApp: App {
     var body: some Scene {
-        WindowGroup { SearchView().preferredColorScheme(.dark).tint(.accent) }
+        WindowGroup { RootView().preferredColorScheme(.dark).tint(.accent) }
     }
 }
 
 extension Color {
     static let accent = Color(red: 1, green: 0.18, blue: 0.25)
-    static let panel = Color(white: 0.13)
+    static let ground = Color(red: 14 / 255, green: 16 / 255, blue: 20 / 255)
+    static let panel = Color(red: 30 / 255, green: 34 / 255, blue: 42 / 255)
+    static let ivory = Color(red: 246 / 255, green: 239 / 255, blue: 230 / 255)
+    static let ink = Color(red: 25 / 255, green: 20 / 255, blue: 18 / 255)
 }
 
-// MARK: - Icônes dessinées pour l'app
+/// Destinations communes aux trois onglets.
+struct Browse: Hashable { let title: String, url: URL }
+struct Genres: Hashable { let list: [Shortcut] }
 
-struct CrossShape: Shape {
-    func path(in r: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            p.move(to: CGPoint(x: r.maxX, y: r.minY)); p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
-        }
-    }
-}
-
-struct LensShape: Shape {
-    func path(in r: CGRect) -> Path {
-        Path { p in
-            let d = r.width * 0.72
-            p.addEllipse(in: CGRect(x: r.minX, y: r.minY, width: d, height: d))
-            p.move(to: CGPoint(x: r.minX + d * 0.87, y: r.minY + d * 0.87)); p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        }
-    }
-}
-
-struct PlayShape: Shape {
-    func path(in r: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: r.minX, y: r.minY)); p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
-            p.addLine(to: CGPoint(x: r.minX, y: r.maxY)); p.closeSubpath()
-        }
-    }
-}
-
-// MARK: - Éléments communs
-
-/// Affiche : les sites demandent leur propre adresse comme origine, ce que l'image standard d'iOS ne permet pas.
-struct Poster: View {
-    let url: URL?
-    @State private var image: UIImage?
-    private static let cache = NSCache<NSURL, UIImage>()
+struct RootView: View {
+    enum Tab: Int, CaseIterable { case home, search, list }
+    @State private var tab = Tab.home
+    @State private var paths = [NavigationPath(), NavigationPath(), NavigationPath()]
+    @Namespace private var pill
 
     var body: some View {
-        Color.panel
-            .overlay { if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) } }
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .task(id: url) {
-                guard let url else { return }
-                if let hit = Self.cache.object(forKey: url as NSURL) { image = hit; return }
-                var request = URLRequest(url: url)
-                request.setValue("\(url.scheme ?? "https")://\(url.host() ?? "")/", forHTTPHeaderField: "Referer")
-                guard let data = try? await URLSession.shared.data(for: request).0, let new = UIImage(data: data) else { return }
-                Self.cache.setObject(new, forKey: url as NSURL)
-                withAnimation(.easeOut(duration: 0.25)) { image = new }
-            }
-    }
-}
-
-struct Press: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(duration: 0.25), value: configuration.isPressed)
-    }
-}
-
-struct Chip: View {
-    let text: String, on: Bool
-    var body: some View {
-        Text(text).font(.subheadline.weight(.semibold)).lineLimit(1)
-            .padding(.horizontal, 14).frame(minHeight: 44)
-            .background(on ? Color.accent : Color.panel, in: Capsule())
-            .foregroundStyle(.white)
-    }
-}
-
-struct Notice: View {
-    let text: String
-    var body: some View {
-        Text(text).font(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity).padding(24)
-    }
-}
-
-// MARK: - Recherche
-
-struct SearchView: View {
-    @State private var query = ""
-    @State private var results = Site.Results()
-    @State private var searched = ""
-    @State private var error: String?
-    @State private var loading = false
-    @State private var work: Task<Void, Never>?
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("Arasaka").font(.largeTitle.weight(.heavy))
-                    field
-                    if loading { ProgressView().frame(maxWidth: .infinity).padding(40) }
-                    else if let error { Notice(text: error) }
-                    else if searched.isEmpty { Notice(text: "Cherche un film, une série ou un animé.") }
-                    else if results.items.isEmpty { Notice(text: "Rien trouvé pour « \(searched) ».") }
-                    if !loading, let warning = results.warning { Notice(text: warning) }
-                    grid
-                }.padding(16)
-            }
-            .scrollDismissesKeyboard(.immediately)
-            .background(Color.black)
-            .navigationDestination(for: Item.self) { DetailView(item: $0) }
-        }
-        .task {
-            #if DEBUG
-            if let demo = UserDefaults.standard.string(forKey: "demo") { return await check(demo) }
-            #endif
-            await Site.shared.warmUp()
-        }
-    }
-
-    private var field: some View {
-        HStack(spacing: 12) {
-            LensShape().stroke(Color.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).frame(width: 18, height: 18)
-            TextField("Titre", text: $query).focused($typing).submitLabel(.search).autocorrectionDisabled().onSubmit(run)
-            if !query.isEmpty {
-                Button { query = ""; typing = true } label: {
-                    CrossShape().stroke(.white.opacity(0.7), style: StrokeStyle(lineWidth: 2, lineCap: .round)).frame(width: 11, height: 11)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Effacer")
-            }
-        }
-        .padding(.leading, 16).frame(height: 52)
-        .background(Color.panel, in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).stroke(typing ? Color.accent : .clear, lineWidth: 1.5) }
-        .animation(.easeOut(duration: 0.2), value: typing)
-    }
-
-    private var grid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12, alignment: .top)], spacing: 18) {
-            ForEach(results.items) { item in
-                NavigationLink(value: item) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Poster(url: item.poster).aspectRatio(2 / 3, contentMode: .fit)
-                        Text(item.title).font(.footnote.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                        Text(item.subtitle ?? ((item.anime ? ["Animé"] : []) + item.badges).joined(separator: " · "))
-                            .font(.caption2).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                    }.foregroundStyle(.white)
-                }.buttonStyle(Press())
-            }
-        }
-    }
-
-    #if DEBUG
-    /// Essai automatique sur GitHub : les règles du bloqueur passent-elles, la recherche répond-elle ?
-    private func check(_ demo: String) async {
-        var lines: [String] = []
-        do {
-            _ = try await AdBlock.rules()
-            _ = try await AdBlock.strict(for: ["vidara.to", "www.mixdrop.top"])
-            lines.append("bloqueur ok")
-        } catch { lines.append("bloqueur ERREUR \(error)") }
-        query = demo; run()
-        await work?.value
-        lines.append("recherche \(demo) : \(results.items.count) résultats, \(results.items.filter(\.anime).count) animés, \(error ?? results.warning ?? "sans erreur")")
-        try? lines.joined(separator: "\n").write(to: URL.documentsDirectory.appending(path: "essai.txt"), atomically: true, encoding: .utf8)
-    }
-    #endif
-
-    private func run() {
-        let text = query.trimmingCharacters(in: .whitespaces)
-        guard text.count >= 2 else { return }
-        work?.cancel()
-        typing = false; loading = true; error = nil; results = Site.Results()
-        work = Task {
-            do {
-                let found = try await Site.shared.search(text)
-                if Task.isCancelled { return }
-                withAnimation(.spring(duration: 0.4)) { results = found }
-            } catch {
-                if Task.isCancelled { return }
-                self.error = error.localizedDescription
-            }
-            searched = text; loading = false
-        }
-    }
-}
-
-// MARK: - Fiche
-
-struct DetailView: View {
-    let item: Item
-    @State private var detail: Detail?
-    @State private var error: String?
-    @State private var lang = 0
-    @State private var open: String?
-    @State private var watch: Watch?
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                if let detail { content(detail) }
-                else if let error { Notice(text: error) }
-                else { ProgressView().frame(maxWidth: .infinity).padding(40) }
-            }.padding(16)
-        }
-        .background(Color.black)
-        .navigationBarTitleDisplayMode(.inline)
-        .task { if detail == nil { await load { try await Site.shared.detail(item) } } }
-        .fullScreenCover(item: $watch) { PlayerView(watch: $0) }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 16) {
-            Poster(url: detail?.poster ?? item.poster).frame(width: 120, height: 180)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(detail?.title ?? item.title).font(.title2.weight(.bold))
-                if let detail {
-                    Text(detail.facts.joined(separator: " · ")).font(.subheadline)
-                    Text(detail.genres.joined(separator: ", ")).font(.subheadline).foregroundStyle(.white.opacity(0.6))
+        ZStack {
+            ForEach(Tab.allCases, id: \.self) { t in
+                NavigationStack(path: $paths[t.rawValue]) {
+                    page(t).background(Color.ground)
+                        .navigationDestination(for: Item.self) { DetailView(item: $0) }
+                        .navigationDestination(for: Browse.self) { BrowseView(browse: $0) }
+                        .navigationDestination(for: Genres.self) { GenresView(genres: $0) }
                 }
+                .opacity(t == tab ? 1 : 0).allowsHitTesting(t == tab).accessibilityHidden(t != tab)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
+        .background(Color.ground)
+        #if DEBUG
+        .task { await Demo.run { tab = $0; if let item = $1 { paths[$0.rawValue].append(item) } } }
+        #endif
     }
 
     @ViewBuilder
-    private func content(_ d: Detail) -> some View {
-        if let synopsis = d.synopsis { Text(synopsis).font(.callout).foregroundStyle(.white.opacity(0.85)) }
-        if d.seasons.count > 1 {
-            row(d.seasons, id: \.url) { season in
-                Button { Task { await load { try await Site.shared.animeDetail(season.url) } } } label: {
-                    Chip(text: season.title, on: d.title.hasSuffix(" - " + season.title))
-                }
-            }
-        }
-        if d.langs.isEmpty { Notice(text: "Aucun lecteur pour ce titre.") }
-        if d.langs.count > 1 {
-            row(Array(d.langs.indices), id: \.self) { i in
-                Button { withAnimation(.spring(duration: 0.3)) { lang = i; open = nil } } label: { Chip(text: d.langs[i].lang, on: i == lang) }
-            }
-        }
-        if d.langs.indices.contains(lang) {
-            LazyVStack(spacing: 10) {
-                ForEach(d.langs[lang].episodes, id: \.name) { episode(d, $0, alone: d.langs[lang].episodes.count == 1) }
-            }
+    private func page(_ t: Tab) -> some View {
+        switch t {
+        case .home: HomeView()
+        case .search: SearchView()
+        case .list: ListView()
         }
     }
 
-    private func row<T, ID: Hashable, V: View>(_ list: [T], id: KeyPath<T, ID>, @ViewBuilder _ view: @escaping (T) -> V) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) { ForEach(list, id: id) { view($0).buttonStyle(Press()) } }
-        }
-    }
-
-    private func episode(_ d: Detail, _ e: Episode, alone: Bool) -> some View {
-        let shown = alone || open == e.name
-        return VStack(alignment: .leading, spacing: 12) {
-            Button { withAnimation(.spring(duration: 0.3)) { open = open == e.name ? nil : e.name } } label: {
-                HStack {
-                    Text(e.name).font(.headline)
-                    Spacer()
-                    PlayShape().fill(Color.accent).frame(width: 12, height: 14).rotationEffect(.degrees(shown ? 90 : 0))
-                }.frame(minHeight: 32).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(alone)
-            if shown {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 8)], spacing: 8) {
-                    ForEach(e.players, id: \.name) { p in
-                        Button { watch = Watch(title: d.title, episode: e.name, player: p) } label: {
-                            Text(p.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(Color(white: 0.22), in: RoundedRectangle(cornerRadius: 10))
-                        }.buttonStyle(Press())
+    private var bar: some View {
+        HStack(spacing: 4) {
+            ForEach(Tab.allCases, id: \.self) { t in
+                Button {
+                    if t == tab { paths[t.rawValue] = NavigationPath() }        // deuxième appui : retour au début de l'onglet
+                    withAnimation(.spring(duration: 0.4, bounce: 0.25)) { tab = t }
+                } label: {
+                    HStack(spacing: 8) {
+                        icon(t, t == tab ? .ink : .white).frame(width: 19, height: 19)
+                        if t == tab { Text(name(t)).font(.subheadline.weight(.bold)).foregroundStyle(Color.ink).lineLimit(1).fixedSize() }
                     }
-                }
+                    .frame(maxWidth: t == tab ? .infinity : 64, minHeight: 48)
+                    .background { if t == tab { Capsule().fill(Color.ivory).matchedGeometryEffect(id: "pill", in: pill) } }
+                    .contentShape(Capsule())
+                }.buttonStyle(Press()).accessibilityLabel(name(t)).accessibilityAddTraits(t == tab ? .isSelected : [])
             }
         }
-        .padding(14).background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
+        .padding(5).background(.ultraThinMaterial, in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.12)) }
+        .frame(maxWidth: 340).padding(.horizontal, 24).padding(.vertical, 6)
     }
 
-    private func load(_ get: () async throws -> Detail) async {
-        do {
-            let new = try await get()
-            withAnimation(.easeOut(duration: 0.3)) { detail = new; lang = 0; open = nil; error = nil }
-        } catch { if detail == nil { self.error = error.localizedDescription } }
+    private func name(_ t: Tab) -> String {
+        switch t { case .home: "Accueil"; case .search: "Recherche"; case .list: "Ma liste" }
+    }
+
+    @ViewBuilder
+    private func icon(_ t: Tab, _ color: Color) -> some View {
+        switch t {
+        case .home: HouseShape().line(color)
+        case .search: LensShape().line(color)
+        case .list: MarkShape().line(color)
+        }
     }
 }
+
+#if DEBUG
+/// Essai automatique sur GitHub : règles du bloqueur, accueil, recherche, fiche. `-demo accueil|fiche|<mot cherché>`.
+@MainActor
+enum Demo {
+    static var query: String? {
+        guard let demo = UserDefaults.standard.string(forKey: "demo"), demo != "accueil", demo != "fiche" else { return nil }
+        return demo
+    }
+
+    static func run(_ show: (RootView.Tab, Item?) -> Void) async {
+        guard let demo = UserDefaults.standard.string(forKey: "demo") else { return }
+        var lines: [String] = []
+        do {
+            _ = try await AdBlock.rules()
+            _ = try await AdBlock.strict(for: ["vidara.to", "www.mixdrop.top", "playmogo.com"])
+            lines.append("bloqueur ok")
+        } catch { lines.append("bloqueur ERREUR \(error)") }
+        do {
+            if let query {
+                show(.search, nil)
+                let r = try await Site.shared.search(query)
+                lines.append("recherche \(query) : \(r.items.count) résultats, \(r.warning ?? "sans erreur")")
+            } else {
+                let (home, warning) = try await Site.shared.home()
+                lines.append("accueil : \(home.sections.map { "\($0.title) \($0.items.count)" }.joined(separator: ", ")), \(warning ?? "sans erreur")")
+                if demo == "fiche", let item = home.hero.first {
+                    show(.home, item)
+                    let d = try await Site.shared.detail(item)
+                    lines.append("fiche \(d.title) : \(d.langs.map { "\($0.lang) \($0.episodes.count)" }.joined(separator: ", "))")
+                }
+            }
+        } catch { lines.append("ERREUR \(error.localizedDescription)") }
+        try? (lines.joined(separator: "\n") + "\n").write(to: URL.documentsDirectory.appending(path: "essai.txt"), atomically: true, encoding: .utf8)
+    }
+}
+#endif

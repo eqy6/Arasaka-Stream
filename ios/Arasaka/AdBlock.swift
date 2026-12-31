@@ -33,7 +33,7 @@ enum AdBlock {
             .map { $0.split(separator: "#", omittingEmptySubsequences: false)[0].trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         // l'ordre compte : une exception annule seulement les règles écrites avant elle
-        var rules = [rule(".*", "block", ["resource-type": ["script", "fetch", "websocket", "ping"],
+        var rules = [rule("^https?://", "block", ["resource-type": ["script", "fetch", "websocket", "ping"],
                                           "load-type": ["third-party"], "load-context": ["top-frame"]])]
         rules += libraries.map { rule(host($0), "ignore-previous-rules") }
         rules += hosts.map { rule(host($0), "block") }
@@ -54,7 +54,8 @@ enum AdBlock {
     /// Dans les lecteurs : seuls passent leurs propres scripts et les bibliothèques connues.
     /// Les pubs y viennent de domaines jetables, impossibles à lister.
     static func strict(for players: Set<String>) async throws -> WKContentRuleList {
-        var rules = [rule(".*", "block", ["resource-type": ["script"], "load-type": ["third-party"], "load-context": ["child-frame"]])]
+        // http(s) seulement : les scripts que le lecteur fabrique lui-même (blob:) restent permis
+        var rules = [rule("^https?://", "block", ["resource-type": ["script"], "load-type": ["third-party"], "load-context": ["child-frame"]])]
         rules += libraries.map { rule(host($0), "ignore-previous-rules") }
         rules.append(rule("^https?://www\\.google\\.com/recaptcha/", "ignore-previous-rules"))
         for name in players.sorted() {

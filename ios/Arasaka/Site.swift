@@ -3,10 +3,17 @@ import WebKit
 
 // MARK: - Modèles (mêmes noms de champs que Web/parse.js)
 
-struct Item: Decodable, Identifiable, Hashable {
+struct Item: Codable, Identifiable, Hashable {
     let url: URL, title: String, poster: URL?, badges: [String], subtitle: String?, anime: Bool
     var id: URL { url }
+    /// Reste le même quand le site change d'adresse ; un animé garde la même clé pour toutes ses saisons.
+    var key: String { url.pathComponents.filter { $0 != "/" }.prefix(anime ? 2 : 9).joined(separator: "/") }
 }
+
+struct Shortcut: Decodable, Hashable { let title: String, url: URL }
+struct Shelf: Decodable, Hashable { let title: String, more: URL?, items: [Item] }
+struct Home: Decodable { var hero: [Item], sections: [Shelf], genres: [Shortcut] }
+struct Page: Decodable { let items: [Item], next: URL? }
 
 struct ListChoice: Codable, Hashable { let episode: Int, player: Int }
 
@@ -19,7 +26,7 @@ struct Player: Codable, Hashable {
     let list: ListChoice?
 }
 
-struct Episode: Decodable, Hashable { let name: String, players: [Player] }
+struct Episode: Codable, Hashable { let name: String, players: [Player] }
 struct LangGroup: Decodable, Hashable { let lang: String, episodes: [Episode] }
 struct Season: Decodable, Hashable { let title: String, url: URL }
 
@@ -118,6 +125,65 @@ final class Site {
         return try JSONDecoder().decode(T.self, from: Data(text.utf8))
     }
 
+    // MARK: accueil et catégories
+
+    private var saved: (Date, Home, String?)?
+
+    /// Accueil des deux sites. Si l'un ne répond pas, l'autre s'affiche quand même, avec un mot d'explication.
+    func home(fresh: Bool = false) async throws -> (Home, String?) {
+        if !fresh, let saved, saved.0.timeIntervalSinceNow > -1800 { return (saved.1, saved.2) }
+        async let a = Result<Home, Error>.from { try await self.filmHome() }
+        async let b = Result<Home, Error>.from {
+            let (url, html) = try await self.get(Self.animeBase)
+            return try await self.parse("animeHome", html, url)
+        }
+        var home: Home, warning: String?
+        switch (await a, await b) {
+        case let (.success(x), .success(y)): home = x; home.sections += y.sections
+        case let (.success(x), .failure(e)): home = x; warning = "Animés indisponibles : \(e.localizedDescription)"
+        case let (.failure(e), .success(y)): home = y; warning = "Films et séries indisponibles : \(e.localizedDescription)"
+        case let (.failure(e), .failure): throw e
+        }
+        if home.hero.isEmpty { home.hero = Array((home.sections.first?.items ?? []).prefix(6)) }
+        saved = (.now, home, warning)
+        return (home, warning)
+    }
+
+    private func filmHome() async throws -> Home {
+        let base = try await self.base()
+        async let films = try? page(base.appending(path: "film-en-streaming/"))
+        async let series = try? page(base.appending(path: "serie-en-streaming/"))
+        let (url, html) = try await get(base)
+        var home: Home = try await parse("filmHome", html, url)
+        let news = [("Derniers films", "film-en-streaming/", await films), ("Dernières séries", "serie-en-streaming/", await series)]
+        home.sections.insert(contentsOf: news.compactMap { title, path, page in
+            page.map { Shelf(title: title, more: base.appending(path: path), items: $0.items) }
+        }, at: 0)
+        return home
+    }
+
+    func page(_ url: URL) async throws -> Page {
+        let anime = sameSite(url.host(), Self.animeBase.host())
+        let (final, html) = try await get(url, referer: anime ? Self.animeBase : try await base())
+        return try await parse(anime ? "animeList" : "filmList", html, final)
+    }
+
+    /// Raccourcis de l'accueil.
+    func shortcuts() -> [Shortcut] {
+        let films = filmBase.map { [Shortcut(title: "Films", url: $0.appending(path: "film-en-streaming/")), Shortcut(title: "Séries", url: $0.appending(path: "serie-en-streaming/"))] } ?? []
+        return films + [("Animés VF", "VF"), ("Animés VOSTFR", "VOSTFR")].map { title, lang in
+            Shortcut(title: title, url: URL(string: "catalogue/?type%5B%5D=Anime&langue%5B%5D=\(lang)", relativeTo: Self.animeBase)!.absoluteURL)
+        }
+    }
+
+    /// Adresse gardée dans l'historique : remise sur l'adresse actuelle du site de films.
+    func current(_ url: URL) async -> URL {
+        guard !sameSite(url.host(), Self.animeBase.host()), let base = try? await base(),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.host = base.host()
+        return parts.url ?? url
+    }
+
     // MARK: recherche
 
     /// Prépare la page du site de films pour que la première recherche parte tout de suite.
@@ -165,7 +231,7 @@ final class Site {
 
     func detail(_ item: Item) async throws -> Detail {
         if item.anime { return try await animeDetail(item.url) }
-        let (url, html) = try await get(item.url, referer: try await base())
+        let (url, html) = try await get(await current(item.url), referer: try await base())
         return try await parse("filmDetail", html, url)
     }
 
