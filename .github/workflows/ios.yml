@@ -45,17 +45,29 @@ jobs:
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" build/Build/Products/Debug-iphonesimulator/Arasaka.app
           dossier=$(xcrun simctl get_app_container "$id" com.tvstream.app.ios data)
-          for essai in accueil fiche jujutsu; do
-            xcrun simctl launch --terminate-running-process "$id" com.tvstream.app.ios -demo $essai
-            sleep 40
-            xcrun simctl io "$id" screenshot $essai.png
-            echo "::notice::$essai : $(tr '\n' '|' < "$dossier/Documents/essai.txt")"
-            grep -q "bloqueur ok" "$dossier/Documents/essai.txt"
+          cp Essai/*.json "$dossier/Documents/"
+          essai() {      # nom de la capture, attente, options de l'app
+            nom=$1; attente=$2; shift 2
+            xcrun simctl launch --terminate-running-process "$id" com.tvstream.app.ios "$@"
+            sleep "$attente"
+            xcrun simctl io "$id" screenshot "$nom.png"
+            cp "$dossier/Documents/essai.txt" "$nom.txt"
+            echo "::notice::$nom : $(tr '\n' '|' < "$nom.txt")"
+            grep -q "bloqueur ok" "$nom.txt"
             rm "$dossier/Documents/essai.txt"
-          done
+          }
+          essai accueil 40 -demo accueil
+          essai serie 25 -demo serie
+          essai serie-bas 25 -demo serie -bas 1
+          essai fiche 25 -demo fiche
+          essai jujutsu 30 -demo jujutsu
+          essai lecture1 38 -demo lecture
+          essai lecture 140 -demo lecture
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: captures
-          path: ios/*.png
+          path: |
+            ios/*.png
+            ios/*.txt
           if-no-files-found: ignore
