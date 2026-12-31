@@ -10,7 +10,10 @@ enum AdBlock {
     /// Bibliothèques utiles : jamais bloquées par la règle des scripts étrangers.
     private static let libraries = [
         "jquery.com", "googleapis.com", "gstatic.com", "cloudflare.com", "jsdelivr.net", "unpkg.com", "bootstrapcdn.com",
-        "fontawesome.com", "recaptcha.net", "hcaptcha.com", "jwpcdn.com", "jwplayer.com", "videojs.com", "plyr.io",
+        "fontawesome.com", "recaptcha.net", "hcaptcha.com", "jwpcdn.com", "jwplatform.com", "jwplayer.com", "zencdn.net",
+        "videojs.com", "plyr.io", "fluidplayer.com", "clappr.io", "flowplayer.com", "flowplayer.org", "hlsjs.video-dev.org",
+        // fichiers de Vidmoly et de Dood, rangés sur un autre domaine que le lecteur
+        "staticmoly.me", "doodcdn.io", "doodcdn.co",
     ]
     private static let patterns = [
         "popunder", "popads", "/pop\\.js", "/ads/", "/adserver", "adsbygoogle", "/afu\\.php", "/vast", "prebid",
@@ -30,7 +33,8 @@ enum AdBlock {
             .map { $0.split(separator: "#", omittingEmptySubsequences: false)[0].trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         // l'ordre compte : une exception annule seulement les règles écrites avant elle
-        var rules = [rule(".*", "block", ["resource-type": ["script"], "load-type": ["third-party"], "load-context": ["top-frame"]])]
+        var rules = [rule(".*", "block", ["resource-type": ["script", "fetch", "websocket", "ping"],
+                                          "load-type": ["third-party"], "load-context": ["top-frame"]])]
         rules += libraries.map { rule(host($0), "ignore-previous-rules") }
         rules += hosts.map { rule(host($0), "block") }
         rules += patterns.map { rule($0, "block", ["load-type": ["third-party"]]) }
@@ -42,14 +46,36 @@ enum AdBlock {
     /// Erreur si les règles ne passent pas : l'app n'ouvre alors aucun lecteur sans bloqueur.
     static func rules() async throws -> WKContentRuleList {
         if let ready { return ready }
-        let source = try json()
-        let list: WKContentRuleList = try await withCheckedThrowingContinuation { done in
-            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "arasaka", encodedContentRuleList: source) { list, error in
+        let list = try await compile("arasaka", try json())
+        ready = list
+        return list
+    }
+
+    /// Dans les lecteurs : seuls passent leurs propres scripts et les bibliothèques connues.
+    /// Les pubs y viennent de domaines jetables, impossibles à lister.
+    static func strict(for players: Set<String>) async throws -> WKContentRuleList {
+        var rules = [rule(".*", "block", ["resource-type": ["script"], "load-type": ["third-party"], "load-context": ["child-frame"]])]
+        rules += libraries.map { rule(host($0), "ignore-previous-rules") }
+        rules.append(rule("^https?://www\\.google\\.com/recaptcha/", "ignore-previous-rules"))
+        for name in players.sorted() {
+            let parts = name.lowercased().split(separator: ".")
+            rules.append(rule(host(parts.suffix(2).joined(separator: ".")), "ignore-previous-rules"))
+            // domaines « frères » : même nom sans voyelles (mixdrop.top et mxdrop.click)
+            let bones = parts.dropLast().last.map { $0.filter { !"aeiouy0123456789-".contains($0) } } ?? ""
+            if bones.count >= 4, bones.allSatisfy({ $0.isASCII && $0.isLetter }) {
+                let gap = "[aeiouy0-9-]*"
+                rules.append(rule("^https?://([^/:]+\\.)?" + gap + bones.map { String($0) + gap }.joined() + "\\.[a-z]+[/:]", "ignore-previous-rules"))
+            }
+        }
+        return try await compile("lecteur", String(decoding: try JSONSerialization.data(withJSONObject: rules), as: UTF8.self))
+    }
+
+    private static func compile(_ name: String, _ source: String) async throws -> WKContentRuleList {
+        try await withCheckedThrowingContinuation { done in
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: name, encodedContentRuleList: source) { list, error in
                 if let list { done.resume(returning: list) }
                 else { done.resume(throwing: SiteError("Bloqueur de pubs indisponible. " + (error?.localizedDescription ?? ""))) }
             }
         }
-        ready = list
-        return list
     }
 }

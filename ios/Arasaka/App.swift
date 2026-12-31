@@ -121,8 +121,10 @@ struct SearchView: View {
             .navigationDestination(for: Item.self) { DetailView(item: $0) }
         }
         .task {
-            if let demo = UserDefaults.standard.string(forKey: "demo") { query = demo; run() }   // essai automatique sur GitHub
-            else { await Site.shared.warmUp() }
+            #if DEBUG
+            if let demo = UserDefaults.standard.string(forKey: "demo") { return await check(demo) }
+            #endif
+            await Site.shared.warmUp()
         }
     }
 
@@ -157,6 +159,22 @@ struct SearchView: View {
             }
         }
     }
+
+    #if DEBUG
+    /// Essai automatique sur GitHub : les règles du bloqueur passent-elles, la recherche répond-elle ?
+    private func check(_ demo: String) async {
+        var lines: [String] = []
+        do {
+            _ = try await AdBlock.rules()
+            _ = try await AdBlock.strict(for: ["vidara.to", "www.mixdrop.top"])
+            lines.append("bloqueur ok")
+        } catch { lines.append("bloqueur ERREUR \(error)") }
+        query = demo; run()
+        await work?.value
+        lines.append("recherche \(demo) : \(results.items.count) résultats, \(results.items.filter(\.anime).count) animés, \(error ?? results.warning ?? "sans erreur")")
+        try? lines.joined(separator: "\n").write(to: URL.documentsDirectory.appending(path: "essai.txt"), atomically: true, encoding: .utf8)
+    }
+    #endif
 
     private func run() {
         let text = query.trimmingCharacters(in: .whitespaces)

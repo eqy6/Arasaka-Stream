@@ -111,6 +111,7 @@ private struct PlayerWeb: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let watch: Watch, onEvent: (String, String) -> Void
+        private var players: Set<String> = [], strict: WKContentRuleList?
 
         init(_ watch: Watch, _ onEvent: @escaping (String, String) -> Void) { self.watch = watch; self.onEvent = onEvent }
 
@@ -138,7 +139,22 @@ private struct PlayerWeb: UIViewRepresentable {
             guard let url = action.request.url, let frame = action.targetFrame else { return .cancel }
             guard ["http", "https", "about", "blob", "data"].contains(url.scheme ?? "") else { return .cancel }
             let allowed = !frame.isMainFrame || url.scheme == "about" || sameSite(url.host(), watch.player.page.host())
+            if !frame.isMainFrame, let host = url.host() { await trust(host, web) }
             return allowed ? .allow : .cancel
+        }
+
+        /// Avant qu'un lecteur se charge : n'y autoriser que ses propres scripts.
+        private func trust(_ host: String, _ web: WKWebView) async {
+            guard players.insert(host).inserted else { return }
+            let now = players
+            do {
+                let list = try await AdBlock.strict(for: now)
+                guard now == players else { return }        // un autre lecteur est arrivé entre-temps : sa liste contient celui-ci
+                let controller = web.configuration.userContentController
+                if let strict { controller.remove(strict) }
+                controller.add(list)
+                strict = list
+            } catch { onEvent("error", "Bloqueur du lecteur indisponible.") }
         }
 
         func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
