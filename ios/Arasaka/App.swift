@@ -114,6 +114,7 @@ enum Demo {
 
     static func run(_ show: (RootView.Tab, Item?) -> Void, _ play: (Watch?) -> Void) async {
         guard let name else { return }
+        defer { log("fini") }
         do {
             _ = try await AdBlock.rules()
             for light in [false, true] { _ = try await AdBlock.strict(for: ["vidara.to", "www.mixdrop.top", "playmogo.com"], light: light) }
@@ -162,8 +163,11 @@ enum Demo {
         <body><script>var r=[];fetch('https://doubleclick.net/x').then(function(){r.push('fetch ok')},function(){r.push('fetch refusé')})</script>
         <script src="https://popads.net/a.js" onload="r.push('script ok')" onerror="r.push('script refusé')"></script></body>
         """, baseURL: URL(string: "https://example.com/"))
-        try await Task.sleep(for: .seconds(4))
-        return try await web.evaluateJavaScript("r.join(', ')") as? String ?? "rien"
+        for _ in 0..<20 {
+            try await Task.sleep(for: .seconds(1))
+            if let text = try? await web.evaluateJavaScript("window.r && r.length > 1 ? r.join(', ') : ''") as? String, !text.isEmpty { return text }
+        }
+        return "pas de réponse"
     }
 }
 #endif
