@@ -350,6 +350,7 @@ class PlayerActivity : Activity() {
                 // répété à chaque fois : la page du lecteur peut se recharger en cours de film
                 if (isFluxora && pos > 1) js("fluxClean")
                 maybeSave(false)
+                loadMarks(dur)
                 trackIntro(pos, dur)
                 trackNext(pos, dur)
                 if (pos >= dur - 2.5) { nextEnded = true; stillAtEnd() }      // certains lecteurs ne signalent pas la fin
@@ -786,9 +787,11 @@ class PlayerActivity : Activity() {
     }
 
     // ------------------------------------------------------------ passer l'intro
-    private var intro: com.tvstream.app.data.Intro.Range? = null
-    private var introAsked = false
-    private var introShown = false
+    private class Skip(val what: String, val done: String, val range: com.tvstream.app.data.Intro.Range) { var shown = false }
+    private var skips = emptyList<Skip>()           // résumé et intro de cet épisode
+    private var skipNow: Skip? = null               // celui que propose le bouton
+    private var marksAsked = false
+    private var resumed = false
     private var introOffer: com.tvstream.app.data.Intro.Range? = null      // passage sauté à la main, à retenir ?
     private val jumps = JumpWatch()
     private val hideIntro = Runnable { closeIntro() }
@@ -796,24 +799,37 @@ class PlayerActivity : Activity() {
     private fun trackIntro(pos: Double, dur: Double) {
         val m = meta ?: return
         if (!Prefs.skipIntro || !m.series || dur < 300 || !playing) return
-        if (!introAsked) {
-            introAsked = true
-            scope.launch {
-                intro = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.tvstream.app.data.Intro.find(m, dur) }.getOrNull() }
-                intro?.let { android.util.Log.i("TVStream", "INTRO ${it.start} -> ${it.end}") }
-            }
-        }
-        val range = intro
+        // reprise en cours : le tout début passe un instant avant le saut vers la bonne position
+        if (seekTo > 5 && !resumed) { if (pos >= seekTo - 20) resumed = true else return }
         val skipped = jumps.at(pos, SystemClock.elapsedRealtime() / 1000.0, dur)
-        if (range != null && !introShown && pos >= range.start - 1 && pos < range.end - 6) {
-            introShown = true; introOffer = null
-            openIntro(if (isTv) "Passer l'intro  ·  OK" else "Passer l'intro", 15_000)
-        } else if (introBox.visibility == View.VISIBLE && introOffer == null && range != null && pos >= range.end - 2) closeIntro()
-        else if (skipped != null && (range == null || kotlin.math.abs(range.end - skipped.end) > 15)) {
+        val s = skips.firstOrNull { !it.shown && pos >= it.range.start - 1 && pos < it.range.end - 6 }
+        if (s != null) {
+            s.shown = true; introOffer = null; skipNow = s
+            if (Prefs.autoSkip) { skipOver(s); toast(s.done) }
+            else openIntro(s.what + if (isTv) "  ·  OK" else "", 15_000)
+        } else if (introBox.visibility == View.VISIBLE && introOffer == null && skipNow.let { it != null && pos >= it.range.end - 2 }) closeIntro()
+        else if (skipped != null && skips.none { kotlin.math.abs(it.range.end - skipped.end) <= 15 }) {
             introOffer = skipped
             openIntro(if (isTv) "Retenir ce passage comme intro ?  ·  OK" else "Retenir ce passage comme intro ?", 10_000)
         }
     }
+
+    /** Résumé, intro et générique de fin de cet épisode : demandés une fois, dès que sa durée est connue. */
+    private fun loadMarks(dur: Double) {
+        val m = meta ?: return
+        if (marksAsked || !m.series || dur < 300 || !playing) return
+        marksAsked = true
+        scope.launch {
+            val k = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.tvstream.app.data.Intro.load(m, dur) }
+            android.util.Log.i("TVStream", "PASSAGES résumé=${k.recap} intro=${k.intro} générique=${k.credits} / $dur")
+            credits = k.credits
+            skips = listOfNotNull(k.recap?.let { Skip("Passer le résumé", "Résumé passé", it) }, k.intro?.let(::introSkip))
+        }
+    }
+
+    private fun introSkip(r: com.tvstream.app.data.Intro.Range) = Skip("Passer l'intro", "Intro passée", r)
+
+    private fun skipOver(s: Skip) { jumps.reset(); js("seekTo", s.range.end.toInt()) }
 
     private fun openIntro(text: String, ms: Long) {
         if (nextBox.shown) return
@@ -831,9 +847,9 @@ class PlayerActivity : Activity() {
     private fun introOk() {
         val offer = introOffer; val m = meta ?: return
         if (offer != null) {
-            com.tvstream.app.data.Intro.mark(m, offer); intro = offer; introShown = true
+            com.tvstream.app.data.Intro.mark(m, offer); skips = listOf(introSkip(offer).apply { shown = true })
             toast("Retenu : le bouton « Passer l'intro » s'affichera sur les autres épisodes")
-        } else intro?.let { jumps.reset(); js("seekTo", it.end.toInt()) }
+        } else skipNow?.let(::skipOver)
         closeIntro()
     }
 
@@ -1197,20 +1213,12 @@ class PlayerActivity : Activity() {
     private var nextPaused = false     // en pause avant la fin : le compte à rebours attend
     private var countdown = COUNTDOWN
     private var credits: Double? = null
-    private var creditsAsked = false
+
 
     private val canNext get() = meta?.let { it.series && it.episodeIndex >= 0 } == true && playing
 
     private fun trackNext(pos: Double, dur: Double) {
-        val m = meta ?: return
         if (!canNext || dur < 300 || nextState != 0) return
-        if (!creditsAsked) {
-            creditsAsked = true
-            scope.launch {
-                credits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.tvstream.app.data.Intro.outro(m, dur) }.getOrNull() }?.start
-                credits?.let { android.util.Log.i("TVStream", "GENERIQUE $it / $dur") }
-            }
-        }
         val at = com.tvstream.app.ui.nextOfferAt(dur, credits)
         if (pos >= at - 45) findNext()
         if (pos < at - 1) nextBox.hide()      // revenu en arrière

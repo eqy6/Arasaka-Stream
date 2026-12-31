@@ -180,7 +180,7 @@ fun PosterCard(
     val tall = if (com.tvstream.app.ui.LocalIsTv.current) with(androidx.compose.ui.platform.LocalDensity.current) {
         Modifier.heightIn(min = width * 1.5f + 8.dp + 17.sp.toDp() * (titleLines + if (item.subtitle != null) 1 else 0)) } else Modifier
     Column(modifier.width(width).then(tall)) {
-        TvFocusable(onClick, Modifier.width(width).height(width * 1.5f), focusRequester = focusRequester,
+        TvFocusable(onClick, Modifier.trailerPreview(item).width(width).height(width * 1.5f), focusRequester = focusRequester,
             requestInitialFocus = requestInitialFocus, onFocused = { onFocused(); com.tvstream.app.ui.theme.Ambient.follow(ctx, poster) }) {
             AsyncImage(poster, item.title, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().background(TvColors.SurfaceHi))

@@ -379,6 +379,16 @@ object Tmdb {
         return withContext(Dispatchers.Default) { findBackdrop(item) }
     }
 
+    /** Toutes les infos d'une carte de liste, sans ouvrir la fiche du site (null si le titre est inconnu de TMDB). */
+    suspend fun forCard(item: MediaItem): Info? {
+        if (!enabled) return null
+        byUrl[item.url]?.let { return it }
+        if (item.url.startsWith(ADVICE)) return item.url.removePrefix(ADVICE).split('/').let { info(it[1].toInt(), it[0] == "tv") }
+        val tv = tvFromUrl(item.url)
+            ?: if (seasonIn(item.title, item.subtitle, item.url) != null || item.subtitle?.contains(EPISODE_WORD) == true) true else null
+        return withContext(Dispatchers.Default) { matchCached("c|${item.url}", item.title, yearIn(item.title, item.url), tv, item.url)?.let { info(it.first, it.second) } }
+    }
+
     private suspend fun findBackdrop(item: MediaItem): String? {
         val tv = tvFromUrl(item.url)
             ?: if (seasonIn(item.title, item.subtitle, item.url) != null || item.subtitle?.contains(EPISODE_WORD) == true) true else null

@@ -187,6 +187,7 @@ private fun AppRoot() {
             // TV : barre d'onglets en haut (style PS4) sur les écrans principaux
             if (tvTab >= 0) com.tvstream.app.ui.components.TvTopBar(nav, tvTab, Modifier.align(androidx.compose.ui.Alignment.TopCenter),
                 { if (mainTarget.ready) mainTarget.fr else contentFr }, barFr)
+            if (com.tvstream.app.BuildConfig.IS_TV) com.tvstream.app.ui.components.TrailerPreviewHost()
             // Téléphone : barre de navigation en bas, en verre ou en couleur (Réglages, Apparence)
             if (phoneTab >= 0) {
                 val tabs = remember { with(com.tvstream.app.ui.components.Ico) { listOf(

@@ -7,12 +7,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Où commence et finit l'intro d'un épisode.
- *  - marquée par l'utilisateur (il l'a passée à la main une fois) : valable pour toute la saison ;
- *  - animés : base publique AniSkip, qui demande le numéro MyAnimeList (trouvé avec AniList).
+ * Résumé, intro et générique de fin d'un épisode.
+ *  - intro marquée par l'utilisateur (il l'a passée à la main une fois) : valable pour toute la saison ;
+ *  - animés : base publique AniSkip, qui demande le numéro MyAnimeList (trouvé avec AniList) ;
+ *  - séries : base publique TheIntroDB, qui demande le numéro TMDB.
  */
 object Intro {
     data class Range(val start: Double, val end: Double)
+
+    /** Passages connus d'un épisode ; [credits] = début du générique de fin. */
+    data class Marks(val recap: Range? = null, val intro: Range? = null, val credits: Double? = null)
 
     /** Une saison (ou moitié de saison) sur AniList. */
     data class Part(val mal: Int, val episodes: Int, val title: String)
@@ -25,20 +29,43 @@ object Intro {
 
     fun mark(m: WatchMeta, r: Range) = Prefs.putString(key(m), "${r.start}|${r.end}")
 
-    /** Intro de cet épisode, null si on ne la connaît pas. À appeler hors du fil de l'interface. */
-    fun find(m: WatchMeta, duration: Double): Range? = marked(m) ?: aniSkip(m, duration, listOf("op", "mixed-op"))
+    /** Tout ce qu'on sait de cet épisode. À appeler hors du fil de l'interface. */
+    suspend fun load(m: WatchMeta, duration: Double): Marks {
+        if (!m.series) return Marks()
+        val found = runCatching { if (Repository.isAnime(m.pageUrl)) aniSkip(m, duration) else introDb(m, duration) }
+            .onFailure { android.util.Log.i("TVStream", "PASSAGES ${it.message}") }.getOrNull() ?: Marks()
+        return marked(m)?.let { found.copy(intro = it) } ?: found
+    }
 
-    /** Générique de fin (animés). À appeler hors du fil de l'interface. */
-    fun outro(m: WatchMeta, duration: Double): Range? = aniSkip(m, duration, listOf("ed", "mixed-ed"))?.takeIf { it.start > duration * 0.6 }
+    private suspend fun introDb(m: WatchMeta, duration: Double): Marks? {
+        val ep = Regex("""\d+""").find(m.episode.orEmpty())?.value?.toIntOrNull() ?: return null
+        val info = Tmdb.forWatch(m)?.first?.takeIf { it.tv } ?: return null
+        val season = Tmdb.seasonIn(m.title, m.pageUrl) ?: 1
+        return parseSeries(Http.get("https://api.theintrodb.org/v3/media?tmdb_id=${info.id}&season=$season&episode=$ep&duration_ms=${(duration * 1000).toLong()}").second, duration)
+    }
 
-    private fun aniSkip(m: WatchMeta, duration: Double, types: List<String>): Range? {
-        if (!m.series || !Repository.isAnime(m.pageUrl)) return null
+    /**
+     * Réponse TheIntroDB. Elle ne donne pas la durée de l'épisode : un générique après la fin de la vidéo, ou bien trop tôt,
+     * trahit un autre montage, et tout est écarté.
+     */
+    internal fun parseSeries(body: String, duration: Double): Marks {
+        val o = runCatching { JSONObject(body) }.getOrNull() ?: return Marks()
+        fun list(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
+        val credits = list("credits").map { it.optDouble("start_ms", -1.0) / 1000 }.filter { it > 0 }.maxOrNull()
+        if (credits != null && (credits > duration - 5 || duration - credits > maxOf(480.0, duration * 0.15))) return Marks()
+        fun range(k: String) = list(k).map { Range(it.optDouble("start_ms", 0.0).let { s -> if (s.isNaN()) 0.0 else s } / 1000, it.optDouble("end_ms", 0.0) / 1000) }
+            .firstOrNull { it.end - it.start in 10.0..300.0 && it.end < duration / 2 }
+        return Marks(range("recap"), range("intro"), credits)
+    }
+
+    private fun aniSkip(m: WatchMeta, duration: Double): Marks? {
         // saga, OAV, film : numéros différents
         if (AnimeSama.isSite(m.pageUrl) && !Regex(""" - Saison \d+$""").containsMatchIn(m.title)) return null
         val ep = Regex("""\d+""").find(m.episode.orEmpty())?.value?.toIntOrNull() ?: return null
         val (mal, n) = locate(chain(Tmdb.cleanTitle(m.title)), Tmdb.seasonOf(m.title), ep) ?: return null
-        val body = Http.get("https://api.aniskip.com/v2/skip-times/$mal/$n?${types.joinToString("&") { "types=$it" }}&episodeLength=0").second
-        return parse(body, duration, types)
+        val body = Http.get("https://api.aniskip.com/v2/skip-times/$mal/$n?types=op&types=mixed-op&types=ed&types=mixed-ed&types=recap&episodeLength=0").second
+        return Marks(parse(body, duration, listOf("recap")), parse(body, duration),
+            parse(body, duration, listOf("ed", "mixed-ed"))?.start?.takeIf { it > duration * 0.6 })
     }
 
     /** Réponse AniSkip → intro (ou générique de fin). Écartée si la vidéo n'a pas à peu près la même durée (autre montage : l'intro serait ailleurs). */

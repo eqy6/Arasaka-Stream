@@ -108,6 +108,16 @@ object Prefs {
         get() = sp.getBoolean("skip_intro", true)
         set(v) = sp.edit().putBoolean("skip_intro", v).apply()
 
+    /** Intro et résumé passés sans rien demander. */
+    var autoSkip: Boolean
+        get() = sp.getBoolean("auto_skip", false)
+        set(v) = sp.edit().putBoolean("auto_skip", v).apply()
+
+    /** TV : rester sur une affiche l'agrandit et lance la bande-annonce. */
+    var trailerPreview: Boolean
+        get() = sp.getBoolean("trailer_preview", true)
+        set(v) = sp.edit().putBoolean("trailer_preview", v).apply()
+
     /** Surveiller les nouveaux épisodes et les films attendus. */
     var alerts: Boolean
         get() = sp.getBoolean("alerts", true)

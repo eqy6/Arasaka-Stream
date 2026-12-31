@@ -66,7 +66,7 @@ fun ArtTile(
 ) {
     val ctx = LocalContext.current
     val image = if (wide) rememberWide(item) else rememberPoster(item).let { if (large) largePoster(it) else it }
-    TvFocusable(onClick, modifier, RoundedCornerShape(corner), focusedScale = if (large) 1.02f else 1.04f,
+    TvFocusable(onClick, if (follow) modifier.trailerPreview(item) else modifier, RoundedCornerShape(corner), focusedScale = if (large) 1.02f else 1.04f,
         focusRequester = focusRequester, requestInitialFocus = requestInitialFocus, onFocused = { onFocused(); if (follow) Ambient.follow(ctx, image) }) {
         AsyncImage(image, item.title, contentScale = ContentScale.Crop, alignment = if (wide) Alignment.Center else Alignment.TopCenter,
             modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.06f)))

@@ -14,6 +14,18 @@ class NextEpisodeTest {
         assertEquals(60.0, Intro.parse(body, 1420.0)!!.start, 0.01)
     }
 
+    @Test fun passagesDuneSerie() {
+        val body = """{"tmdb_id":1405,"intro":[{"start_ms":103000,"end_ms":209317}],"recap":[{"start_ms":0,"end_ms":100767}],"credits":[{"start_ms":3115999,"end_ms":null}]}"""
+        val k = Intro.parseSeries(body, 3180.0)
+        assertEquals(100.767, k.recap!!.end, 0.01); assertEquals(103.0, k.intro!!.start, 0.01); assertEquals(3115.999, k.credits!!, 0.01)
+        // vidéo plus courte que le générique, ou beaucoup plus longue : autre montage
+        assertEquals(Intro.Marks(), Intro.parseSeries(body, 2900.0)); assertEquals(Intro.Marks(), Intro.parseSeries(body, 4000.0))
+        // résumé vide (0 → 0), début absent, panne
+        val odd = Intro.parseSeries("""{"recap":[{"start_ms":0,"end_ms":0}],"intro":[{"start_ms":null,"end_ms":40000}]}""", 3000.0)
+        assertEquals(null, odd.recap); assertEquals(Intro.Range(0.0, 40.0), odd.intro)
+        assertEquals(Intro.Marks(), Intro.parseSeries("panne", 3000.0))
+    }
+
     @Test fun leBoutonArriveAuGenerique() {
         assertEquals(1290.5, nextOfferAt(1420.0, 1290.5), 0.01)
         assertEquals(1330.0, nextOfferAt(1420.0, null), 0.01)      // inconnu : 1 min 30 avant la fin

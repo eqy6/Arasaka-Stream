@@ -125,6 +125,8 @@ private fun PlaybackSettings() {
     var askStill by remember { mutableStateOf(Prefs.askStill) }
     var autoPlayer by remember { mutableStateOf(Prefs.autoPlayer) }
     var skipIntro by remember { mutableStateOf(Prefs.skipIntro) }
+    var autoSkip by remember { mutableStateOf(Prefs.autoSkip) }
+    var preview by remember { mutableStateOf(Prefs.trailerPreview) }
     var sharpen by remember { mutableStateOf(Prefs.sharpen) }
     var tmdb by remember { mutableStateOf(Prefs.tmdb) }
     var adblock by remember { mutableStateOf(Prefs.adblock) }
@@ -133,7 +135,9 @@ private fun PlaybackSettings() {
     SettingRow("Épisode suivant automatique", "Compte à rebours à la fin de chaque épisode.", on = autoNext) { autoNext = !autoNext; Prefs.autoNext = autoNext }
     if (autoNext) SettingRow("« Tu regardes encore ? »", "Demandé après 4 épisodes d'affilée sans toucher à rien.", on = askStill) { askStill = !askStill; Prefs.askStill = askStill }
     SettingRow("Lecteur suivant automatique", "Si un lecteur ne marche pas, l'app essaie le suivant toute seule.", on = autoPlayer) { autoPlayer = !autoPlayer; Prefs.autoPlayer = autoPlayer }
-    SettingRow("Bouton « Passer l'intro »", "Animés : souvent trouvé tout seul. Séries : passe l'intro une fois à la main, l'app propose de la retenir.", on = skipIntro) { skipIntro = !skipIntro; Prefs.skipIntro = skipIntro }
+    SettingRow("Bouton « Passer l'intro »", "Intro et résumé, souvent trouvés tout seuls. Sinon, passe l'intro une fois à la main et l'app propose de la retenir.", on = skipIntro) { skipIntro = !skipIntro; Prefs.skipIntro = skipIntro }
+    if (skipIntro) SettingRow("Passer l'intro tout seul", "Intro et résumé passés sans appuyer, quand ils sont connus.", on = autoSkip) { autoSkip = !autoSkip; Prefs.autoSkip = autoSkip }
+    if (LocalIsTv.current) SettingRow("Bande-annonce sur les affiches", "Reste 2 secondes sur une affiche : elle s'agrandit et la bande-annonce démarre. À couper si la TV rame.", on = preview) { preview = !preview; Prefs.trailerPreview = preview }
     SettingRow("Image plus nette", "Meilleure qualité forcée, contraste un peu renforcé.", on = sharpen) { sharpen = !sharpen; Prefs.sharpen = sharpen }
     SettingRow("Images et infos TMDB", "Affiches, notes, distribution, vignettes d'épisodes et lecteur 4K.", on = tmdb) { tmdb = !tmdb; Prefs.tmdb = tmdb }
     SettingRow("Bloqueur de pubs", on = adblock) { adblock = !adblock; Prefs.adblock = adblock }
