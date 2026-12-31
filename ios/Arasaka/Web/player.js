@@ -7,13 +7,35 @@
     try { window.webkit.messageHandlers.arasaka.postMessage({ type: type, value: value === undefined ? '' : String(value) }); } catch (e) {}
   }
 
+  // 0) Pub refusée : iOS annonce une erreur, que les lecteurs prennent pour un bloqueur (« disable adblock »).
+  // On leur dit qu'elle est chargée, comme le fait la version Android en renvoyant un fichier vide.
+  var ADS = /*PUBS*/[], USEFUL = /*UTILES*/[];
+  function hostOf(u) { try { return new URL(u, location.href).hostname; } catch (e) { return ''; } }
+  function root(h) { return h.split('.').slice(-2).join('.'); }
+  function within(h, list) { return list.some(function (x) { return h === x || h.slice(-x.length - 1) === '.' + x; }); }
+  window.addEventListener('error', function (e) {
+    var s = e.target;
+    if (!s || s.tagName !== 'SCRIPT' || !s.src) return;
+    var h = hostOf(s.src);
+    if (!h || root(h) === root(location.hostname) || within(h, USEFUL)) return;
+    e.stopImmediatePropagation();
+    send('blocked', h);
+    s.dispatchEvent(new Event('load'));
+  }, true);
+  var realFetch = window.fetch;
+  if (realFetch) window.fetch = function (r) {
+    if (within(hostOf(typeof r === 'string' ? r : (r && (r.url || r.href)) || ''), ADS)) return Promise.resolve(new Response('', { status: 200 }));
+    return realFetch.apply(this, arguments);
+  };
+
   // 1) ni pop-up, ni alerte, ni notification
   try { Object.defineProperty(window, 'open', { value: function () { send('popup'); return null; }, writable: false, configurable: false }); } catch (e) {}
   window.alert = function () {}; window.confirm = function () { return false; }; window.prompt = function () { return null; };
   try { if (window.Notification) Notification.requestPermission = function () { return Promise.resolve('denied'); }; } catch (e) {}
 
   // 2) bannières et calques invisibles posés par-dessus la page
-  var CSS = '[class*="adsbygoogle"],[class*="popunder"],[id*="popunder"],[class*="banner-ad"],[class*="ad-banner"],' +
+  // page du site seulement : un lecteur pose exprès de fausses pubs et vérifie qu'elles ne sont pas cachées
+  var CSS = !TOP ? '' : '[class*="adsbygoogle"],[class*="popunder"],[id*="popunder"],[class*="banner-ad"],[class*="ad-banner"],' +
     'iframe[src*="doubleclick"],a[target="_blank"][rel*="sponsored"]{display:none!important}' +
     '.__arasakaPage .__arasaka{outline:3px solid #ff2d3f!important;outline-offset:4px!important;border-radius:6px!important;' +
     'display:inline-block!important;margin:12px!important;padding:14px 12px!important;font-size:18px!important;line-height:1.2!important;height:auto!important;' +
@@ -78,7 +100,7 @@
   function watch() {
     var v = video();
     if (v && !seen) { seen = true; v.setAttribute('playsinline', ''); if (!TOP) send('video', location.hostname); }
-    // lecteur gêné par le bloqueur (« Network error » de Dood, « désactivez votre bloqueur ») : l'app le relance autrement
+    // lecteur gêné par le bloqueur (« Network error » de Dood, « désactivez votre bloqueur ») : l'app propose autre chose
     if (!TOP && theater && !started && !refused && innerWidth >= 300 && document.body &&
         /network error!?\s*please reload|(disable|turn off|désactive[rz]?).{0,30}(ad ?-?block|bloqueur)/i.test(document.body.innerText.slice(0, 600))) { refused = true; send('refused', location.hostname); }
     if (v && theater && !started && v.paused && tries < 15) { tries++; var p = v.play(); if (p && p.catch) p.catch(function () {}); }
@@ -130,7 +152,7 @@
     document.documentElement.classList.remove('__arasakaCover');
     theater = true; relay(); send('theater', f.src);
   }
-  /** Même lecteur, rechargé avec un blocage plus léger. */
+  /** Même lecteur, rechargé. */
   window.__arasakaRetry = function () {
     var f = document.querySelector('iframe[data-arasaka]'); if (!f) return;
     var s = f.src; f.src = 'about:blank'; setTimeout(function () { f.src = s; }, 200);

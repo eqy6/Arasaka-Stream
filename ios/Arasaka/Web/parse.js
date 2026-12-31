@@ -77,12 +77,24 @@ var ArasakaParse = (function () {
     });
   }
 
-  function filmDetail(html, url) {
-    var doc = toDoc(html), info = {};
+  function filmInfo(doc) {
+    var info = {};
     [].forEach.call(doc.querySelectorAll('.mov-list li'), function (li) {
       var k = text(li, '.mov-label').replace(/\s*:$/, '').toLowerCase(), v = text(li, '.mov-desc');
       if (k && v) info[k] = v;
     });
+    return info;
+  }
+
+  /** Animé japonais ? Les séries du site n'ont pas de genre : là, l'origine suffit. */
+  function filmIsAnime(html, url) {
+    var info = filmInfo(toDoc(html)), from = info.origine || '', genre = info.genre || '';
+    var cartoon = /animation/i.test(genre);
+    return /jap[oa]n/i.test(from) ? cartoon || /s[ée]rie|vostfr/i.test(genre) : cartoon && !from;
+  }
+
+  function filmDetail(html, url) {
+    var doc = toDoc(html), info = filmInfo(doc);
     var groups = {};
     [].forEach.call(doc.querySelectorAll('li.clicbtn[rel]'), function (li) {
       var rel = li.getAttribute('rel');
@@ -101,7 +113,10 @@ var ArasakaParse = (function () {
     var poster = doc.getElementById('posterimg'), year = /(19|20)\d{2}/.exec(info['date de sortie'] || '');
     return {
       url: url, title: text(doc, 'h1') || 'Sans titre', poster: poster ? abs(poster.getAttribute('src'), url) : null,
-      facts: [year && year[0], info['durée'], info['qualité']].filter(Boolean),
+      facts: [year && year[0], info['durée']].filter(Boolean), year: year && year[0],
+      tags: [info['qualité'], info.version].filter(Boolean),
+      infos: Object.keys(info).filter(function (k) { return !/^(genre|synopsis|dur|qualit|version)/.test(k); }).slice(0, 4)
+        .map(function (k) { return { label: k.charAt(0).toUpperCase() + k.slice(1), value: info[k] }; }),
       genres: [].map.call(doc.querySelectorAll('[itemprop=genre] a'), function (a) { return clean(a.textContent); })
         .filter(function (g) { return !/^(films?|s[ée]ries?|exclue|vf|vostfr)$/i.test(g); }).slice(0, 4),
       synopsis: text(doc, '[itemprop=description]') || null, langs: langs, seasons: []
@@ -157,7 +172,7 @@ var ArasakaParse = (function () {
     return {
       url: root, title: text(doc, '#titreOeuvre') || WORK.exec(url)[2].replace(/-/g, ' '),
       poster: og ? og.getAttribute('content') : null,
-      facts: text(doc, '.oe-meta').split('·').map(clean).filter(Boolean).slice(0, 3),
+      facts: text(doc, '.oe-meta').split('·').map(clean).filter(Boolean).slice(0, 3), year: null, tags: [], infos: [],
       genres: [].map.call(doc.querySelectorAll('.oe-genres a'), function (a) { return clean(a.textContent); }).slice(0, 4),
       synopsis: text(doc, '#synopsisText') || null, langs: [], seasons: uniq(seasons, function (s) { return s.url; })
     };
@@ -210,5 +225,5 @@ var ArasakaParse = (function () {
     return { episodes: episodes, languages: d ? (d[1].match(/[a-z0-9]+/g) || []) : [] };
   }
 
-  return { filmHome: filmHome, filmList: filmList, animeHome: animeHome, animeList: animeList, filmSearch: filmSearch, filmDetail: filmDetail, animeSearch: animeSearch, animeWork: animeWork, animeSeason: animeSeason };
+  return { filmHome: filmHome, filmList: filmList, animeHome: animeHome, animeList: animeList, filmSearch: filmSearch, filmDetail: filmDetail, filmIsAnime: filmIsAnime, animeSearch: animeSearch, animeWork: animeWork, animeSeason: animeSeason };
 })();
