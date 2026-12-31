@@ -1,0 +1,286 @@
+import Foundation
+import WebKit
+
+// MARK: - Modèles (mêmes noms de champs que Web/parse.js)
+
+struct Item: Decodable, Identifiable, Hashable {
+    let url: URL, title: String, poster: URL?, badges: [String], subtitle: String?, anime: Bool
+    var id: URL { url }
+}
+
+struct ListChoice: Codable, Hashable { let episode: Int, player: Int }
+
+struct Player: Codable, Hashable {
+    let name: String, page: URL
+    /// Bouton de l'épisode puis bouton du lecteur dans la vraie page (films et séries).
+    let episode: String?, sel: String?
+    let index: Int
+    /// Position dans les deux listes déroulantes (animés).
+    let list: ListChoice?
+}
+
+struct Episode: Decodable, Hashable { let name: String, players: [Player] }
+struct LangGroup: Decodable, Hashable { let lang: String, episodes: [Episode] }
+struct Season: Decodable, Hashable { let title: String, url: URL }
+
+struct Detail: Decodable {
+    let url: URL
+    var title: String
+    let poster: URL?
+    let facts: [String], genres: [String]
+    let synopsis: String?
+    var langs: [LangGroup]
+    let seasons: [Season]
+}
+
+private struct SeasonPage: Decodable { let episodes: [Episode], languages: [String] }
+
+struct SiteError: LocalizedError {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var errorDescription: String? { text }
+}
+
+func resource(_ name: String, _ ext: String) -> String {
+    guard let url = Bundle.main.url(forResource: name, withExtension: ext),
+          let text = try? String(contentsOf: url, encoding: .utf8) else { fatalError("Fichier manquant : \(name).\(ext)") }
+    return text
+}
+
+/// Domaines « enregistrables » identiques (deux derniers mots de l'adresse).
+func sameSite(_ a: String?, _ b: String?) -> Bool {
+    func root(_ h: String) -> [Substring] { Array(h.lowercased().split(separator: ".").suffix(2)) }
+    guard let a, let b else { return false }
+    return root(a) == root(b)
+}
+
+// MARK: - Les deux sites
+
+@MainActor
+final class Site {
+    static let shared = Site()
+
+    /// Complète l'identité donnée par iOS, comme le fait Safari.
+    static let agentSuffix = "Version/18.0 Mobile/15E148 Safari/604.1"
+    private static let agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) " + agentSuffix
+    private static let addresses = URL(string: "https://ww1.wiflix-adresses.fun/")!
+    private static let animeBase = URL(string: "https://anime-sama.tv/")!
+
+    private let parser = WKWebView(frame: .zero)
+    private let script = resource("parse", "js")
+    private var filmBase: URL?
+    private var form: FormSearch?
+
+    // MARK: réseau
+
+    private func get(_ url: URL, referer: URL? = nil) async throws -> (URL, String) {
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
+        request.setValue("fr-FR,fr;q=0.9", forHTTPHeaderField: "Accept-Language")
+        if let referer { request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer") }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw SiteError("Le site a refusé la page (code \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+        }
+        return (http.url ?? url, String(decoding: data, as: UTF8.self))
+    }
+
+    /// Le site de films change souvent d'adresse : même page d'adresses que la version Android.
+    private func base() async throws -> URL {
+        if let filmBase { return filmBase }
+        let saved = UserDefaults.standard.url(forKey: "filmBase")
+        do {
+            let html = try await get(Self.addresses).1
+            let rx = #/_SAFE_PAYLOAD\s*=\s*['"]([A-Za-z0-9+\/=_\-]+)['"]/#
+            guard let match = html.firstMatch(of: rx) else { throw SiteError("Adresse du site introuvable.") }
+            var code = match.1.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            while code.count % 4 != 0 { code += "=" }
+            guard let data = Data(base64Encoded: code),
+                  let target = URL(string: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+                  target.scheme?.hasPrefix("http") == true else { throw SiteError("Adresse du site illisible.") }
+            let final = try await get(target).0
+            guard let host = final.host(), let found = URL(string: "https://\(host)/") else { throw SiteError("Adresse du site illisible.") }
+            UserDefaults.standard.set(found, forKey: "filmBase")
+            filmBase = found
+            return found
+        } catch {
+            guard let saved else { throw error }
+            filmBase = saved
+            return saved
+        }
+    }
+
+    private func parse<T: Decodable>(_ function: String, _ html: String, _ url: URL) async throws -> T {
+        let result = try await parser.callAsyncJavaScript(
+            script + "\nreturn JSON.stringify(ArasakaParse.\(function)(html, url));",
+            arguments: ["html": html, "url": url.absoluteString], in: nil, contentWorld: .page)
+        guard let text = result as? String else { throw SiteError("Page non reconnue.") }
+        return try JSONDecoder().decode(T.self, from: Data(text.utf8))
+    }
+
+    // MARK: recherche
+
+    /// Prépare la page du site de films pour que la première recherche parte tout de suite.
+    func warmUp() async { _ = try? await searchPage() }
+
+    private func searchPage() async throws -> FormSearch {
+        if let form { return form }
+        let base = try await self.base()
+        let rules = try await AdBlock.rules()
+        if let form { return form }
+        let page = FormSearch(base: base, rules: rules, script: script)
+        form = page
+        return page
+    }
+
+    private func films(_ query: String) async throws -> [Item] {
+        let page = try await searchPage()
+        do { return try await page.search(query) } catch {
+            form = nil      // repartir d'une page neuve la prochaine fois
+            throw error
+        }
+    }
+
+    private func animes(_ query: String) async throws -> [Item] {
+        var parts = URLComponents(url: Self.animeBase.appending(path: "catalogue/"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [URLQueryItem(name: "search", value: query)]
+        let (url, html) = try await get(parts.url!, referer: Self.animeBase)
+        return try await parse("animeSearch", html, url)
+    }
+
+    struct Results { var items: [Item] = []; var warning: String? }
+
+    func search(_ query: String) async throws -> Results {
+        async let a = Result<[Item], Error>.from { try await self.films(query) }
+        async let b = Result<[Item], Error>.from { try await self.animes(query) }
+        switch (await a, await b) {
+        case let (.success(x), .success(y)): return Results(items: x + y)
+        case let (.success(x), .failure(e)): return Results(items: x, warning: "Animés indisponibles : \(e.localizedDescription)")
+        case let (.failure(e), .success(y)): return Results(items: y, warning: "Films et séries indisponibles : \(e.localizedDescription)")
+        case let (.failure(e), .failure): throw e
+        }
+    }
+
+    // MARK: fiche
+
+    func detail(_ item: Item) async throws -> Detail {
+        if item.anime { return try await animeDetail(item.url) }
+        let (url, html) = try await get(item.url, referer: try await base())
+        return try await parse("filmDetail", html, url)
+    }
+
+    /// Fiche d'un animé : l'œuvre, puis la saison demandée (la première sinon) dans toutes ses langues.
+    func animeDetail(_ url: URL) async throws -> Detail {
+        let parts = url.pathComponents.filter { $0 != "/" }         // catalogue, œuvre, saison, langue
+        guard parts.count >= 2, let root = URL(string: "/catalogue/\(parts[1])/", relativeTo: url)?.absoluteURL else {
+            throw SiteError("Adresse d'animé non reconnue.")
+        }
+        let (workURL, work) = try await get(root, referer: Self.animeBase)
+        var detail: Detail = try await parse("animeWork", work, workURL)
+        let wanted = parts.count > 2 ? parts[2] : nil
+        guard let season = detail.seasons.first(where: { $0.url.pathComponents.contains(wanted ?? "") }) ?? detail.seasons.first else {
+            throw SiteError("Aucune vidéo pour ce titre.")
+        }
+        let first = season.url.lastPathComponent
+        let page: SeasonPage = try await parse("animeSeason", try await get(season.url, referer: workURL).1, season.url)
+        for code in page.languages.isEmpty ? [first] : page.languages {
+            var episodes = page.episodes
+            if code != first {
+                let other = season.url.deletingLastPathComponent().appending(path: code + "/")
+                guard let html = try? await get(other, referer: workURL).1,
+                      let parsed: SeasonPage = try? await parse("animeSeason", html, other) else { continue }
+                episodes = parsed.episodes
+            }
+            if !episodes.isEmpty { detail.langs.append(LangGroup(lang: code.uppercased(), episodes: episodes)) }
+        }
+        detail.title += " - " + season.title
+        return detail
+    }
+}
+
+private extension Result where Failure == Error {
+    static func from(_ work: @MainActor () async throws -> Success) async -> Result {
+        do { return .success(try await work()) } catch { return .failure(error) }
+    }
+}
+
+// MARK: - Recherche par le formulaire du site
+
+/// Page invisible du site de films : on remplit son formulaire, comme une personne le ferait.
+@MainActor
+private final class FormSearch: NSObject, WKNavigationDelegate {
+    private let base: URL, script: String, web: WKWebView
+    private var waiting: CheckedContinuation<Void, Error>?
+    private var loaded = false, busy = false
+
+    init(base: URL, rules: WKContentRuleList, script: String) {
+        self.base = base; self.script = script
+        let config = WKWebViewConfiguration()
+        config.applicationNameForUserAgent = Site.agentSuffix
+        config.userContentController.add(rules)
+        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+        super.init()
+        web.navigationDelegate = self
+        web.load(URLRequest(url: base))
+    }
+
+    func search(_ query: String) async throws -> [Item] {
+        while busy { try await Task.sleep(for: .milliseconds(150)) }
+        busy = true
+        defer { busy = false }
+        if !loaded { try await nextPage {} }
+        let text = String(decoding: try JSONEncoder().encode(query), as: UTF8.self)
+        try await nextPage { [self] in
+            web.evaluateJavaScript("""
+            (function(q){
+              var i=document.querySelector('input[name=story]');
+              if(!i||!i.form) return 'noform';
+              i.value=q; HTMLFormElement.prototype.submit.call(i.form); return 'ok';
+            })(\(text))
+            """) { [weak self] result, _ in
+                if result as? String == "noform" { self?.finish(SiteError("Formulaire de recherche introuvable.")) }
+            }
+        }
+        let result = try await web.callAsyncJavaScript(
+            script + "\nreturn JSON.stringify(ArasakaParse.filmSearch(document, location.href));",
+            arguments: [:], in: nil, contentWorld: .defaultClient)
+        guard let json = result as? String else { throw SiteError("Résultats non reconnus.") }
+        return try JSONDecoder().decode([Item].self, from: Data(json.utf8))
+    }
+
+    /// Lance `start`, puis attend la fin du prochain chargement (30 s au plus).
+    private func nextPage(_ start: () -> Void) async throws {
+        let limit = Task { [weak self] in
+            try await Task.sleep(for: .seconds(30))
+            self?.finish(SiteError("Le site met trop de temps à répondre."))
+        }
+        defer { limit.cancel() }
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            waiting = c
+            start()
+        }
+    }
+
+    private func finish(_ error: Error? = nil) {
+        guard let c = waiting else { return }
+        waiting = nil
+        if let error { c.resume(throwing: error) } else { c.resume() }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true; finish() }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
+
+    private func failed(_ error: Error) {
+        // redirection de pub refusée ci-dessous : la page demandée, elle, continue
+        let e = error as NSError
+        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        finish(error)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        let main = action.targetFrame?.isMainFrame ?? true
+        return !main || sameSite(action.request.url?.host(), base.host()) ? .allow : .cancel
+    }
+}
