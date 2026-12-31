@@ -12,8 +12,8 @@ targets:
       path: Arasaka/Info.plist
       properties:
         CFBundleDisplayName: Arasaka
-        CFBundleShortVersionString: "0.2.0"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "0.3.0"
+        CFBundleVersion: "4"
         CFBundleDevelopmentRegion: fr
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
