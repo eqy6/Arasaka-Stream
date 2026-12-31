@@ -1,0 +1,60 @@
+name: iPhone
+
+on:
+  push:
+    branches: [iphone-essai]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v5
+      - name: Projet Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      # sans signature : c'est Sideloadly qui signe, avec le compte Apple de la personne
+      - name: Fabriquer l'IPA
+        run: |
+          xcodebuild -project Arasaka.xcodeproj -scheme Arasaka -configuration Release -sdk iphoneos \
+            -destination generic/platform=iOS -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Arasaka.app Payload/
+          zip -qry Arasaka.ipa Payload
+          shasum -a 256 Arasaka.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arasaka-iPhone
+          path: ios/Arasaka.ipa
+          if-no-files-found: error
+      # captures sur un iPhone simulé ; n'empêche pas de récupérer l'IPA
+      - name: Essai sur simulateur
+        continue-on-error: true
+        run: |
+          xcodebuild -project Arasaka.xcodeproj -scheme Arasaka -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          id=$(xcrun simctl list devices available | grep iPhone | grep -oE '[0-9A-F-]{36}' | tail -1)
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b
+          xcrun simctl install "$id" build/Build/Products/Debug-iphonesimulator/Arasaka.app
+          xcrun simctl launch "$id" com.tvstream.app.ios -demo snowpiercer
+          sleep 45
+          xcrun simctl io "$id" screenshot recherche.png
+          xcrun simctl terminate "$id" com.tvstream.app.ios
+          xcrun simctl launch "$id" com.tvstream.app.ios -demo jujutsu
+          sleep 30
+          xcrun simctl io "$id" screenshot animes.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: ios/*.png
+          if-no-files-found: ignore
