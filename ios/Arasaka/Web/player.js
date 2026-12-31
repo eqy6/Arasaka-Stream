@@ -15,9 +15,15 @@
   // 2) bannières et calques invisibles posés par-dessus la page
   var CSS = '[class*="adsbygoogle"],[class*="popunder"],[id*="popunder"],[class*="banner-ad"],[class*="ad-banner"],' +
     'iframe[src*="doubleclick"],a[target="_blank"][rel*="sponsored"]{display:none!important}' +
-    '.__arasaka{outline:3px solid #ff2d3f!important;outline-offset:4px!important;border-radius:6px!important;' +
+    '.__arasakaPage .__arasaka{outline:3px solid #ff2d3f!important;outline-offset:4px!important;border-radius:6px!important;' +
     'display:inline-block!important;margin:12px!important;padding:14px 12px!important;font-size:18px!important;line-height:1.2!important;height:auto!important;' +
-    'animation:__arasaka 1.1s ease-in-out infinite!important}@keyframes __arasaka{50%{outline-offset:9px;outline-color:#ff8a94}}';
+    'animation:__arasaka 1.1s ease-in-out infinite!important}@keyframes __arasaka{50%{outline-offset:9px;outline-color:#ff8a94}}' +
+    // écran de l'app par-dessus la page : le vrai bouton occupe toute la place, l'appui de la personne tombe dessus
+    '.__arasakaCover,.__arasakaCover body{overflow:hidden!important;background:#000!important}.__arasakaCover body *{visibility:hidden!important}' +
+    '.__arasakaCover .__arasakaUp{transform:none!important;filter:none!important;backdrop-filter:none!important;contain:none!important;perspective:none!important;will-change:auto!important;clip-path:none!important;pointer-events:auto!important}' +
+    '.__arasakaCover .__arasaka,.__arasakaCover .__arasaka *{visibility:visible!important}' +
+    '.__arasakaCover .__arasaka{position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;' +
+    'max-height:none!important;margin:0!important;display:block!important;z-index:2147483647!important;transform:none!important;cursor:pointer!important;pointer-events:auto!important}';
   function addCss() {
     if (document.getElementById('__arasakaCss')) return;
     var s = document.createElement('style'); s.id = '__arasakaCss'; s.textContent = CSS;
@@ -31,7 +37,7 @@
     if (TOP) [].slice.call(document.documentElement.children).forEach(function (e) { if (e.tagName === 'DIV') e.remove(); });
     var area = innerWidth * innerHeight;
     [].forEach.call(document.querySelectorAll('body *'), function (el) {
-      if (/^(VIDEO|IFRAME|STYLE|SCRIPT)$/.test(el.tagName)) return;
+      if (/^(VIDEO|IFRAME|STYLE|SCRIPT)$/.test(el.tagName) || el.closest('.__arasaka')) return;
       var st = getComputedStyle(el);
       if ((st.position !== 'fixed' && st.position !== 'absolute') || !(parseInt(st.zIndex, 10) >= 1000)) return;
       var r = el.getBoundingClientRect();
@@ -53,27 +59,37 @@
   }
 
   // 3) dans le lecteur : prévenir l'app que la vidéo est là, et la lancer
-  var theater = false, seen = false, started = false, tries = 0;
+  var theater = false, seen = false, started = false, tries = 0, start = 0, sought = false, told = 0, refused = false;
   function video() {
     return [].slice.call(document.querySelectorAll('video')).sort(function (a, b) {
       return b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight;
     })[0];
   }
   document.addEventListener('timeupdate', function (e) {
-    if (!started && e.target.tagName === 'VIDEO' && e.target.currentTime > 0.5) { started = true; send('playing', location.hostname); }
+    var v = e.target;
+    if (v.tagName !== 'VIDEO') return;
+    if (!started && v.currentTime > 0.5) { started = true; send('playing', location.hostname); }
+    if (!theater || !(v.duration > 60) || !isFinite(v.duration)) return;
+    // reprise : une seule fois, et seulement si la vidéo est bien aussi longue
+    if (!sought) { sought = true; if (start > 20 && v.currentTime < 15 && v.duration > start + 30) { v.currentTime = start; return; } }
+    if (Date.now() - told > 5000) { told = Date.now(); send('progress', Math.round(v.currentTime) + '/' + Math.round(v.duration)); }
   }, true);
+  document.addEventListener('ended', function (e) { if (theater && e.target.tagName === 'VIDEO' && e.target.duration > 60) send('ended'); }, true);
   function watch() {
     var v = video();
-    if (v && !seen) { seen = true; v.setAttribute('playsinline', ''); send('video', location.hostname); }
+    if (v && !seen) { seen = true; v.setAttribute('playsinline', ''); if (!TOP) send('video', location.hostname); }
+    // lecteur gêné par le bloqueur (« Network error » de Dood, « désactivez votre bloqueur ») : l'app le relance autrement
+    if (!TOP && theater && !started && !refused && innerWidth >= 300 && document.body &&
+        /network error!?\s*please reload|(disable|turn off|désactive[rz]?).{0,30}(ad ?-?block|bloqueur)/i.test(document.body.innerText.slice(0, 600))) { refused = true; send('refused', location.hostname); }
     if (v && theater && !started && v.paused && tries < 15) { tries++; var p = v.play(); if (p && p.catch) p.catch(function () {}); }
     if (!v && !TOP && innerWidth >= 300 && document.body &&
-        /404|not found|file (was )?(deleted|removed)|no longer available|video unavailable|n'existe plus/i.test(document.title + ' ' + document.body.innerText.slice(0, 300))) send('dead', location.href);
+        /404|not found|file (was )?(deleted|removed)|no longer available|video unavailable|n'existe plus|(domain|may be|is) for sale/i.test(document.title + ' ' + document.body.innerText.slice(0, 300))) send('dead', location.href);
   }
   window.addEventListener('message', function (ev) {
-    if (ev.source === window.parent && ev.data && ev.data.__arasakaTheater) { theater = true; relay(); }
+    if (ev.source === window.parent && ev.data && ev.data.__arasakaTheater) { theater = true; start = Number(ev.data.start) || 0; relay(); }
   });
   function relay() {
-    for (var i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage({ __arasakaTheater: true }, '*'); } catch (e) {} }
+    for (var i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage({ __arasakaTheater: true, start: start }, '*'); } catch (e) {} }
   }
 
   function tick() {
@@ -111,7 +127,27 @@
     for (var p = f.parentElement; p && p !== document.documentElement; p = p.parentElement)
       ['transform', 'filter', 'contain', 'perspective'].forEach(function (k) { p.style.setProperty(k, 'none', 'important'); });
     window.scrollTo(0, 0);
-    theater = true; relay(); send('theater');
+    document.documentElement.classList.remove('__arasakaCover');
+    theater = true; relay(); send('theater', f.src);
+  }
+  /** Même lecteur, rechargé avec un blocage plus léger. */
+  window.__arasakaRetry = function () {
+    var f = document.querySelector('iframe[data-arasaka]'); if (!f) return;
+    var s = f.src; f.src = 'about:blank'; setTimeout(function () { f.src = s; }, 200);
+  };
+
+  function lost() {          // la personne finit elle-même, dans la page
+    var h = document.documentElement; h.classList.remove('__arasakaCover'); h.classList.add('__arasakaPage'); send('lost');
+  }
+  function cover(e) {
+    [].forEach.call(document.querySelectorAll('.__arasakaUp'), function (o) { o.classList.remove('__arasakaUp'); });
+    for (var p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) p.classList.add('__arasakaUp');
+    document.documentElement.classList.add('__arasakaCover');
+  }
+  function reachable(e) {
+    return [[0.5, 0.35], [0.5, 0.6], [0.2, 0.8], [0.8, 0.8]].every(function (k) {
+      var x = document.elementFromPoint(innerWidth * k[0], innerHeight * k[1]); return x && e.contains(x);
+    });
   }
 
   /** Attend que l'adresse du lecteur soit stable, et différente de `before` si on en demande une nouvelle. */
@@ -124,21 +160,24 @@
     }, 300);
   }
 
-  /** Entoure un bouton et attend que la personne le touche. Le site refuse les clics simulés : c'est elle qui choisit. */
+  /** Attend que la personne touche le bouton : le site refuse les clics simulés. Il est agrandi sous l'écran de l'app ; à défaut, entouré dans la page. */
   function ask(sel, index, label, done) {
-    var n = 0, target = null;
+    var n = 0, target = null, bad = 0;
     function touched(e) {
       if (!target || !e.isTrusted || !target.contains(e.target)) return;
       document.removeEventListener('click', touched, true);
-      target.classList.remove('__arasaka'); clearInterval(iv); done();
+      target.classList.remove('__arasaka'); clearInterval(iv); send('wait'); done();      // la page reste cachée jusqu'au lecteur
     }
     document.addEventListener('click', touched, true);
     var iv = setInterval(function () {
       var e = document.querySelectorAll(sel)[index];
       if (e && e !== target && e.getBoundingClientRect().width > 0) {
         if (target) target.classList.remove('__arasaka');
-        target = e; e.classList.add('__arasaka'); e.scrollIntoView({ block: 'center', behavior: 'smooth' }); send('touch', label);
-      } else if (!target && ++n > 60) { clearInterval(iv); send('lost'); }
+        target = e; bad = 0; e.classList.add('__arasaka'); cover(e);
+      } else if (target && bad >= 0) {
+        if (reachable(target)) { bad = -1; send('touch', label); }
+        else if (++bad > 6) { bad = -1; lost(); target.scrollIntoView({ block: 'center' }); send('point', label); }
+      } else if (!target && ++n > 60) { clearInterval(iv); lost(); }
     }, 300);
   }
 
@@ -149,7 +188,7 @@
       settle(before, 50, function (s) {
         if (s) return enlarge();
         // bouton du lecteur déjà ouvert : l'adresse ne change pas
-        if (src()) enlarge(); else send('lost');
+        if (src()) enlarge(); else lost();
       });
     });
   }
@@ -157,7 +196,7 @@
   function chooseInLists(o) {        // Anime-Sama : deux listes, la page va chercher la vidéo elle-même
     var n = 0, asked = 0, before = null, last = null, same = 0, iv = setInterval(function () {
       var E = document.getElementById('selectEpisodes'), L = document.getElementById('selectLecteurs'), s = src(); n++;
-      if (n > 95) { clearInterval(iv); send('lost'); return; }
+      if (n > 95) { clearInterval(iv); lost(); return; }
       if (!E || !L || E.options.length <= o.list.episode || L.options.length <= o.list.player) return;
       if (s === last) same++; else { same = 0; last = s; }
       var there = E.selectedIndex === o.list.episode && L.selectedIndex === o.list.player;
@@ -176,7 +215,7 @@
 
   window.__arasakaOpen = function (o) {
     if (window.__arasakaOpened) return; window.__arasakaOpened = true;
-    addCss();
+    addCss(); start = Number(o.start) || 0;
     if (o.list) return chooseInLists(o);
     if (o.episode) return ask(o.episode, 0, o.episodeName, function () {
       if (o.index > 0) return choosePlayer(o);

@@ -36,6 +36,33 @@ var ArasakaParse = (function () {
     return uniq(cards.map(function (c) { return filmCard(c, url); }).filter(Boolean), function (x) { return x.url; });
   }
 
+  /** Page d'une catégorie : cartes de la page, puis adresse de la page suivante. */
+  function filmList(html, url) {
+    var doc = toDoc(html), zone = doc.getElementById('dle-content') || doc;
+    var cards = [].filter.call(zone.querySelectorAll('.mov'), function (c) { return !c.closest('.owl-carousel, .related'); });
+    var items = uniq(cards.map(function (c) { return filmCard(c, url); }).filter(Boolean), function (x) { return x.url; });
+    var m = /^(.*?)(?:page\/(\d+)\/)?$/.exec(url.split(/[?#]/)[0].replace(/\/*$/, '/'));
+    return { items: items, next: items.length >= 10 ? m[1] + 'page/' + ((+m[2] || 1) + 1) + '/' : null };
+  }
+
+  function filmHome(html, url) {
+    var doc = toDoc(html);
+    var hero = [].map.call(doc.querySelectorAll('.owl-carousel .item'), function (el) {
+      var a = el.querySelector('a[href]'), img = el.querySelector('img'), title = clean(img && img.alt).replace(/\s*flemmix$/i, '') || text(el, '.title1');
+      return a && title && img ? { url: abs(a.getAttribute('href'), url), title: title, badges: [], subtitle: null, anime: false,
+        poster: abs(img.getAttribute('data-src') || img.getAttribute('src'), url) } : null;
+    }).filter(Boolean);
+    var sections = [].map.call(doc.querySelectorAll('.block-main'), function (b) {
+      var a = b.querySelector('.block-title a[href]');
+      return { title: text(b, '.block-title .left-ma') || text(b, '.block-title a'), more: a ? abs(a.getAttribute('href'), url) : null,
+        items: uniq([].map.call(b.querySelectorAll('.mov'), function (c) { return filmCard(c, url); }).filter(Boolean), function (x) { return x.url; }) };
+    }).filter(function (s) { return s.title && s.items.length >= 3; });
+    var genres = [].map.call(doc.querySelectorAll('nav.side-c a[href*="/film-en-streaming/"]'), function (a) {
+      return { title: clean(a.textContent), url: abs(a.getAttribute('href'), url) };
+    }).filter(function (g) { return g.title; });
+    return { hero: uniq(hero, function (x) { return x.url; }).slice(0, 8), sections: sections, genres: uniq(genres, function (g) { return g.url; }) };
+  }
+
   function hostLabel(el) {
     var n = el.querySelector('[data-n]') || el;
     try { var s = atob(n.getAttribute('data-n') || ''); return /^[\w .-]{2,30}$/.test(s) ? s : null; } catch (e) { return null; }
@@ -85,8 +112,11 @@ var ArasakaParse = (function () {
 
   var WORK = /^(https?:\/\/[^\/]+)\/catalogue\/([^\/?#]+)(?:\/([^\/?#]+))?/;
 
-  function animeSearch(html, url) {
-    var out = [].map.call(toDoc(html).querySelectorAll('div.as-carte'), function (el) {
+  function animeSearch(html, url) { return animeCards(toDoc(html), url); }
+
+  /** Une carte par saison : le site en met une par langue, elles ouvrent la même fiche. */
+  function animeCards(root, url) {
+    var out = [].map.call(root.querySelectorAll('div.as-carte'), function (el) {
       var a = el.querySelector('a.as-carte-lien[href]');
       if (!a || !el.querySelector('.as-badge-anime')) return null;      // mangas : rien à regarder
       var img = el.querySelector('.as-carte-image img');
@@ -97,7 +127,24 @@ var ArasakaParse = (function () {
         badges: [].map.call(el.querySelectorAll('.as-drapeau img[alt]'), function (i) { return i.alt; }).filter(Boolean).sort()
       };
     }).filter(Boolean);
-    return uniq(out, function (x) { return x.url; });
+    return uniq(out, function (x) { var m = WORK.exec(x.url); return m ? m[2] + '/' + (m[3] || '') : x.url; });
+  }
+
+  function animeHome(html, url) {
+    var doc = toDoc(html), day = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'][new Date().getDay()];
+    var rows = [['AjoutsAnimes', 'Derniers épisodes d\'animés'], [day, 'Animés du ' + day.toLowerCase()], ['Classiques', 'Les classiques'], ['Pepites', 'Des pépites à découvrir']];
+    return { hero: [], genres: [], sections: rows.map(function (r) {
+      var box = doc.getElementById('container' + r[0]);
+      return { title: r[1], more: null, items: box ? animeCards(box, url).slice(0, 30) : [] };
+    }).filter(function (s) { return s.items.length >= 3; }) };
+  }
+
+  function animeList(html, url) {
+    var doc = toDoc(html), n = +(/[?&]page=(\d+)/.exec(url) || [0, 1])[1] + 1;
+    var more = [].some.call(doc.querySelectorAll('a[href*="page="]'), function (a) { return new RegExp('[?&]page=' + n + '(?!\\d)').test(a.getAttribute('href')); });
+    var next = null;
+    if (more) { next = new URL(url); next.searchParams.set('page', n); next = next.href; }
+    return { items: animeCards(doc, url), next: next };
   }
 
   /** Page de l'œuvre : titre, résumé, et saisons (« saison1/vostfr »). Les exemples en commentaire sont ignorés. */
@@ -163,5 +210,5 @@ var ArasakaParse = (function () {
     return { episodes: episodes, languages: d ? (d[1].match(/[a-z0-9]+/g) || []) : [] };
   }
 
-  return { filmSearch: filmSearch, filmDetail: filmDetail, animeSearch: animeSearch, animeWork: animeWork, animeSeason: animeSeason };
+  return { filmHome: filmHome, filmList: filmList, animeHome: animeHome, animeList: animeList, filmSearch: filmSearch, filmDetail: filmDetail, animeSearch: animeSearch, animeWork: animeWork, animeSeason: animeSeason };
 })();
