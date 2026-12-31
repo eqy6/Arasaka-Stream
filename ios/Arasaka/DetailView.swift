@@ -366,7 +366,10 @@ struct Flow: Layout {
 
 // MARK: - Bande-annonce
 
-struct Trailer: Identifiable { let id = UUID(), ids: [String] }
+struct Trailer: Identifiable {
+    let id = UUID()
+    let ids: [String]
+}
 
 /// Lecteur officiel de YouTube en plein écran ; vidéo refusée hors de YouTube : la suivante, sinon YouTube.
 struct TrailerView: View {
