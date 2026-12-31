@@ -44,17 +44,15 @@ jobs:
           xcrun simctl boot "$id"
           xcrun simctl bootstatus "$id" -b
           xcrun simctl install "$id" build/Build/Products/Debug-iphonesimulator/Arasaka.app
-          xcrun simctl launch "$id" com.tvstream.app.ios -demo snowpiercer
-          sleep 45
-          xcrun simctl io "$id" screenshot recherche.png
           dossier=$(xcrun simctl get_app_container "$id" com.tvstream.app.ios data)
-          cat "$dossier/Documents/essai.txt"
-          echo "::notice::$(tr '\n' '|' < "$dossier/Documents/essai.txt")"
-          grep -q "bloqueur ok" "$dossier/Documents/essai.txt"
-          xcrun simctl terminate "$id" com.tvstream.app.ios
-          xcrun simctl launch "$id" com.tvstream.app.ios -demo jujutsu
-          sleep 30
-          xcrun simctl io "$id" screenshot animes.png
+          for essai in accueil fiche jujutsu; do
+            xcrun simctl launch --terminate-running-process "$id" com.tvstream.app.ios -demo $essai
+            sleep 40
+            xcrun simctl io "$id" screenshot $essai.png
+            echo "::notice::$essai : $(tr '\n' '|' < "$dossier/Documents/essai.txt")"
+            grep -q "bloqueur ok" "$dossier/Documents/essai.txt"
+            rm "$dossier/Documents/essai.txt"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
